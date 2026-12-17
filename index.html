@@ -102,6 +102,18 @@
   .scores{list-style:none;padding:0;margin:0;text-align:left}
   .scores li{display:flex;justify-content:space-between;padding:6px 8px;border-radius:8px}
   .scores li:nth-child(odd){background:rgba(255,255,255,.05)}
+  .sbtn{padding:.35em .7em;font-size:.8rem}
+  select.sbtn{font:inherit;font-size:.8rem;color:var(--ink);background:var(--panel);border:0;border-radius:12px;padding:.4em .6em}
+  select.sbtn option{background:#1f1c40}
+  .simgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;padding:10px 12px 20px}
+  .simp{background:var(--panel);border:2px solid transparent;border-radius:14px;padding:8px 10px;transition:.2s}
+  .simp.turn{border-color:var(--j);box-shadow:0 0 18px rgba(246,196,60,.3)}
+  .simh{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+  .simh .grow{flex:1}.simh .badge{margin:0}
+  .simhand{display:flex;flex-wrap:wrap;gap:4px;--cw:40px;--ch:60px}
+  .simhand .card{border-width:2px;border-radius:7px;cursor:default}
+  .simhand .card .k{display:none}
+  .simhand .card.drawn{outline:2px solid var(--j);outline-offset:1px}
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#ff6b5b;color:#fff;padding:10px 16px;border-radius:12px;font-weight:600;
     opacity:0;pointer-events:none;transition:opacity .25s;z-index:20;max-width:90vw;text-align:center}
   #toast.show{opacity:1}
@@ -136,6 +148,7 @@ if (!token) { token = Math.random().toString(36).slice(2) + Date.now().toString(
 
 let isHost = false, peer = null, conn = null, state = null, screen = 'home', homeErr = '', code = '';
 let pendingWild = null;
+let sim = false, simSpeed = 1, simPaused = false, simCount = 4;
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -325,6 +338,9 @@ function broadcast() {
 let autoTimer = null, catchTimer = null;
 function scheduleAuto() {
   clearTimeout(autoTimer); clearTimeout(catchTimer);
+  if (sim && simPaused) return;
+  const f = sim ? simSpeed : 1;
+  if (sim && G.phase === 'over') { autoTimer = setTimeout(() => { if (sim && !simPaused) { startRound(); broadcast(); } }, 3500 * f); return; }
   if (G.phase !== 'play') return;
   const p = G.players[G.cur];
   const away = !p.bot && !p.local && !(p.conn && p.conn.open);
@@ -332,7 +348,7 @@ function scheduleAuto() {
     const who = G.cur, stamp = G.log.length + ':' + G.discard.length + ':' + G.drawn;
     autoTimer = setTimeout(() => {
       if (G.phase === 'play' && G.cur === who && stamp === G.log.length + ':' + G.discard.length + ':' + G.drawn) botTurn(who);
-    }, p.bot ? 900 + Math.random() * 700 : 10000);
+    }, p.bot ? (900 + Math.random() * 700) * f : 10000);
   }
   const target = G.players.findIndex(q => q.unsafe && q.hand.length === 1);
   const bots = G.players.map((q, i) => q.bot ? i : -1).filter(i => i >= 0 && i !== target);
@@ -340,7 +356,7 @@ function scheduleAuto() {
     catchTimer = setTimeout(() => {
       const t = G.players[target];
       if (G.phase === 'play' && t && t.unsafe && t.hand.length === 1) act(bots[Math.floor(Math.random() * bots.length)], { type: 'catch', target });
-    }, 2200 + Math.random() * 2000);
+    }, (2200 + Math.random() * 2000) * f);
   }
 }
 function bestColor(hand, except) {
@@ -474,6 +490,7 @@ function render() {
     return;
   }
   if (!state) return;
+  if (sim) return renderSim();
   if (state.phase === 'lobby') return renderLobby();
   renderTable();
 }
@@ -494,6 +511,7 @@ function renderHome() {
     <input id="name" maxlength="16" placeholder="Ton prénom" value="${esc(myName)}" autocomplete="nickname">
     ${ROOM ? `<button class="primary" id="join">Rejoindre la partie</button><button class="ghost" id="host">Créer ma propre partie</button>`
            : `<button class="primary" id="host">Créer une partie</button>`}
+    <button class="ghost" id="sim">👀 Regarder une partie de robots</button>
     ${homeErr ? `<p class="err">${esc(homeErr)}</p>` : ''}
     ${rulesHTML()}
   </div>`;
@@ -505,6 +523,7 @@ function renderHome() {
     if (typeof Peer === 'undefined') { homeErr = 'Le module réseau n\'a pas pu se charger (connexion internet ?).'; render(); return; }
     fn();
   };
+  document.getElementById('sim').onclick = startSim;
   document.getElementById('host').onclick = go(() => { if (ROOM) history.replaceState(null, '', location.href.split('#')[0]); host(); });
   if (ROOM) document.getElementById('join').onclick = go(join);
   nameEl.onkeydown = e => { if (e.key === 'Enter') document.getElementById(ROOM ? 'join' : 'host').click(); };
@@ -625,7 +644,62 @@ function overHTML() {
   </div></div>`;
 }
 
-window.addEventListener('beforeunload', e => { if (isHost && G.players.length > 1) { e.preventDefault(); e.returnValue = ''; } });
+/* ============================ SIMULATION ============================ */
+function startSim() {
+  sim = true; isHost = true; simPaused = false; code = 'SIMU';
+  clearTimeout(autoTimer); clearTimeout(catchTimer);
+  G.players = shuffle(BOT_NAMES.slice()).slice(0, simCount).map(name => ({ name, bot: true, hand: [], score: 0, called: false, unsafe: false }));
+  G.round = 0; startRound(); screen = 'game'; broadcast();
+}
+function renderSim() {
+  const COLORV = { r: 'var(--r)', j: 'var(--j)', v: 'var(--v)', b: 'var(--b)' };
+  const speeds = [[2, 'Lent'], [1, 'Normal'], [0.4, 'Rapide'], [0.1, 'Éclair']];
+  const cur = G.players[G.cur];
+  const ranked = G.players.slice().sort((a, b) => b.score - a.score);
+  if (!document.getElementById('simbody')) {
+    $app.innerHTML = `<div class="table sim">
+    <div class="top" style="flex-wrap:wrap;gap:6px">
+      <b style="color:var(--ink)" id="simtitle"></b><span class="grow"></span>
+      <button class="ghost sbtn" id="pause"></button>
+      <select id="speed" class="sbtn">${speeds.map(([v, l]) => `<option value="${v}" ${v === simSpeed ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select id="count" class="sbtn">${[2, 3, 4, 5, 6].map(n => `<option value="${n}" ${n === simCount ? 'selected' : ''}>${n} robots</option>`).join('')}</select>
+      <button class="ghost sbtn" id="restart">↺ Nouvelle</button>
+      <button class="ghost sbtn" id="quit">✕</button>
+    </div><div id="simbody"></div></div>`;
+    document.getElementById('pause').onclick = () => { simPaused = !simPaused; if (simPaused) { clearTimeout(autoTimer); clearTimeout(catchTimer); } else scheduleAuto(); renderSim(); };
+    document.getElementById('speed').onchange = e => { simSpeed = +e.target.value; scheduleAuto(); };
+    document.getElementById('count').onchange = e => { simCount = +e.target.value; startSim(); };
+    document.getElementById('restart').onclick = startSim;
+    document.getElementById('quit').onclick = () => { sim = false; clearTimeout(autoTimer); clearTimeout(catchTimer); state = null; screen = 'home'; render(); };
+  }
+  document.getElementById('simtitle').textContent = `Simulation · manche ${G.round}`;
+  document.getElementById('pause').textContent = simPaused ? '▶ Reprendre' : '⏸ Pause';
+  document.getElementById('simbody').innerHTML = `
+    <div class="mid" style="flex:none;padding:14px 10px 26px">
+      <div class="pile">${backHTML('', 'tabindex="-1"')}<div class="lbl">Pioche (${G.deck.length})</div></div>
+      <div class="pile">${G.discard.length ? cardHTML(topCard(), '', 'tabindex="-1"') : ''}<div class="lbl">Défausse</div></div>
+      <div class="info">
+        <div class="dot" style="background:${COLORV[G.color]};color:${COLORV[G.color]}"></div>
+        <div class="dir">${G.dir === 1 ? '↻' : '↺'}</div>
+      </div>
+    </div>
+    <div class="turnmsg">${G.phase === 'play' ? `Au tour de ${esc(cur.name)}${simPaused ? ' (pause)' : '…'}` : ''}</div>
+    <div class="log">${G.log.map(l => `<div>${esc(l)}</div>`).join('')}</div>
+    <div class="simgrid">${G.players.map((p, i) => `
+      <div class="simp ${G.phase === 'play' && i === G.cur ? 'turn' : ''}">
+        <div class="simh"><b>${esc(p.name)}</b> <span class="tag">${p.hand.length} carte${p.hand.length > 1 ? 's' : ''}</span>
+          ${p.called && p.hand.length <= 2 ? '<span class="badge">Dernière !</span>' : ''}
+          ${p.unsafe ? '<span class="badge red">a oublié de crier !</span>' : ''}
+          <span class="grow"></span><span class="tag">${p.score} pts</span></div>
+        <div class="simhand">${p.hand.slice().sort(sortCards).map(c => cardHTML(c, G.phase === 'play' && i === G.cur && G.drawn === c.id ? 'drawn' : '', 'tabindex="-1"')).join('')}</div>
+      </div>`).join('')}</div>
+  ${G.phase === 'over' ? `<div class="modal" style="pointer-events:none;background:rgba(5,4,15,.55)"><div class="in">
+    <h2 style="margin:0">🏆 ${esc(G.players[G.winner].name)} gagne la manche</h2><p class="sub">+${G.lastPts} points</p>
+    <ul class="scores">${ranked.map(p => `<li><span>${esc(p.name)}</span><b>${p.score} pts</b></li>`).join('')}</ul>
+    <p class="sub">${simPaused ? 'En pause' : 'Manche suivante dans un instant…'}</p></div></div>` : ''}`;
+}
+
+window.addEventListener('beforeunload', e => { if (!sim && isHost && G.players.length > 1) { e.preventDefault(); e.returnValue = ''; } });
 render();
 </script>
 </body>

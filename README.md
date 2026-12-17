@@ -27,6 +27,9 @@ Le jeu sera à l'adresse `https://githubloic.github.io/derniere/`.
 
 ## Fonctionnement
 
+Bouton **👀 Regarder une partie de robots** sur l'accueil : simulation où des robots jouent entre eux,
+toutes les mains visibles (pause, vitesse, nombre de robots).
+
 Un seul fichier `index.html`, sans build. Les navigateurs se connectent directement entre eux
 (WebRTC via [PeerJS](https://peerjs.com)). L'appareil qui crée la partie fait office de table :
 il doit garder la page ouverte. Un joueur qui recharge sa page retrouve sa main ; un joueur

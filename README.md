@@ -27,6 +27,11 @@ Jeu de cartes de défausse multijoueur en ligne, à jouer entre amis en se parta
 - **Cumul des +2** : face à un +2 / +4, renvoie un +2 / +4 et le total passe au joueur d'après ;
   celui qui ne peut pas pioche tout. Avec la Coupe, on peut aussi couper un +2 avec le même +2.
 
+## Smileys
+
+Bouton 😀 (et palette dans le salon) : Content 😄🥳😍👍😎, Triste 😢😭😩💀🙏, Provoc 😜😏🤡😈🐢🥱.
+Le smiley s'envole au-dessus du joueur, chez tout le monde. Les robots réagissent aussi.
+
 ## Hébergement (GitHub Pages)
 
 Settings → Pages → *Deploy from a branch* → `main` / `/ (root)` → Save.

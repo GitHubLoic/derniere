@@ -134,6 +134,22 @@
   .opt input{width:22px;height:22px;flex:none;margin:2px 0 0;accent-color:var(--v)}
   .opt small{display:block;color:var(--muted);font-size:.82rem;margin-top:2px}
   .tog.on{background:rgba(46,196,160,.25);color:#bff5e6}
+  .emobtn{font-size:1.4rem;padding:.35em .6em;background:var(--panel)}
+  .emobtn.on{background:#3b3566}
+  .emopal{display:flex;flex-direction:column;gap:4px;align-items:center;margin:0 auto 6px;background:#1f1c40;border-radius:16px;padding:8px 10px;
+    box-shadow:0 8px 24px rgba(0,0,0,.5);width:max-content;max-width:calc(100% - 20px)}
+  .emopal.inline{background:none;box-shadow:none;padding:0;margin:0;align-items:flex-start;max-width:100%}
+  .emorow{display:flex;align-items:center;gap:2px;flex-wrap:wrap}
+  .emok{font-size:.75rem;color:var(--muted);width:56px;text-align:right;margin-right:6px}
+  .emopal button{font-size:1.6rem;padding:.15em .25em;background:none;border-radius:10px;line-height:1.2}
+  .emopal button:hover{background:rgba(255,255,255,.1)}
+  #fx{position:fixed;inset:0;pointer-events:none;z-index:30;overflow:hidden}
+  .emofly{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;animation:fly 2.6s ease-out forwards}
+  .emofly .e{font-size:64px;line-height:1;filter:drop-shadow(0 6px 10px rgba(0,0,0,.5))}
+  .emofly .n{font-size:.8rem;font-weight:700;background:rgba(0,0,0,.6);padding:2px 8px;border-radius:99px;margin-top:2px}
+  @keyframes fly{0%{opacity:0;transform:translate(-50%,-30%) scale(.3)}12%{opacity:1;transform:translate(-50%,-60%) scale(1.25)}
+    22%{transform:translate(-50%,-60%) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-160%) scale(1)}}
+  @media (prefers-reduced-motion:reduce){.emofly{animation:fade 2.6s forwards}@keyframes fade{80%{opacity:1}100%{opacity:0}}}
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#ff6b5b;color:#fff;padding:10px 16px;border-radius:12px;font-weight:600;
     opacity:0;pointer-events:none;transition:opacity .25s;z-index:20;max-width:90vw;text-align:center}
   #toast.show{opacity:1}
@@ -142,6 +158,7 @@
 <body>
 <div id="app"></div>
 <div id="toast"></div>
+<div id="fx"></div>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 "use strict";
@@ -167,7 +184,10 @@ let token = sessionStorage.getItem('dc-token');
 if (!token) { token = Math.random().toString(36).slice(2) + Date.now().toString(36); sessionStorage.setItem('dc-token', token); }
 
 let isHost = false, peer = null, conn = null, state = null, screen = 'home', homeErr = '', code = '';
-let pendingWild = null;
+let pendingWild = null, emoOpen = false;
+const EMOTES = { joie: ['😄', '🥳', '😍', '👍', '😎'], triste: ['😢', '😭', '😩', '💀', '🙏'], provoc: ['😜', '😏', '🤡', '😈', '🐢', '🥱'] };
+const EMO_LABEL = { joie: 'Content', triste: 'Triste', provoc: 'Provoc' };
+const ALL_EMO = new Set(Object.values(EMOTES).flat());
 let sim = false, simSpeed = 1, simPaused = false, simCount = 4;
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -252,15 +272,32 @@ function endRound(wi) {
   G.players[wi].score += pts; G.lastPts = pts;
   G.phase = 'over'; G.winner = wi; G.drawn = null;
   log(`${G.players[wi].name} remporte la manche (+${pts} pts) !`);
+  botEmote(wi, 'joie', 0.9);
+  G.players.forEach((q, i) => { if (i !== wi) botEmote(i, 'triste', 0.3); });
 }
 
 /* Toutes les actions passent par ici. Renvoie un message d'erreur ou rien. */
 function act(pi, a) {
   const p = G.players[pi];
   if (!p || !a || typeof a !== 'object') return 'Action inconnue';
+  if (a.type === 'emote') {
+    const now = Date.now();
+    if (!ALL_EMO.has(a.e) || now - (p.lastEmo || 0) < 1200) return;
+    p.lastEmo = now; emitEmote(pi, a.e); return;
+  }
   const r = actInner(pi, p, a);
   if (typeof r === 'string') return r;
   broadcast();
+}
+function emitEmote(pi, e) {
+  G.players.forEach(q => { if (q.conn && q.conn.open) { try { q.conn.send({ t: 'emote', p: pi, e }); } catch (err) {} } });
+  showEmote(pi, e);
+}
+function botEmote(pi, kind, prob) {
+  const q = G.players[pi];
+  if (!q || !q.bot || Math.random() > prob) return;
+  const list = EMOTES[kind];
+  setTimeout(() => emitEmote(pi, list[Math.floor(Math.random() * list.length)]), (350 + Math.random() * 700) * (sim ? Math.max(simSpeed, 0.4) : 1));
 }
 
 function actInner(pi, p, a) {
@@ -322,6 +359,8 @@ function actInner(pi, p, a) {
       log(`${cut ? '✂️ Coupe ! ' : ''}${p.name} pose ${cardLabel(card)}${card.c === 'w' ? ' → ' + COLOR_NAME[G.color] : ''}.`);
       if (p.hand.length === 1 && !p.called) p.unsafe = true;
       const victim = G.players[nextIdx(pi)];
+      if (cut) botEmote(pi, 'provoc', 0.5);
+      if (/\+2|\+4/.test(card.v)) { botEmote(pi, 'provoc', 0.25); botEmote(nextIdx(pi), 'triste', 0.4); }
       switch (card.v) {
         case 'skip': log(`${victim.name} passe son tour.`); G.cur = nextIdx(pi, 2); break;
         case 'rev': G.dir *= -1; G.cur = n === 2 ? pi : nextIdx(pi); log('Changement de sens !'); break;
@@ -346,6 +385,7 @@ function actInner(pi, p, a) {
       G.players.forEach((q, i) => { if (i !== pi) q.unsafe = false; });
       if (G.pending) {
         const k3 = G.pending; G.pending = 0; drawCards(p, k3);
+        if (k3 >= 4) botEmote(pi, 'triste', 0.7);
         log(`${p.name} pioche ${k3} cartes et passe.`); G.cur = nextIdx(pi); return;
       }
       const before = p.hand.length;
@@ -511,6 +551,7 @@ function join() {
       if (!d || typeof d !== 'object') return;
       if (d.t === 'state') { state = d.s; screen = 'game'; render(); }
       else if (d.t === 'err') { if (screen === 'game') toast(d.msg); else { homeErr = d.msg; screen = 'home'; render(); } }
+      else if (d.t === 'emote') { if (ALL_EMO.has(d.e)) showEmote(d.p, d.e); }
       else if (d.t === 'kicked') { homeErr = "L'hôte t'a retiré de la table."; screen = 'home'; state = null; conn.close(); render(); }
     });
     conn.on('close', () => { if (screen === 'game' || opened) { screen = 'lost'; render(); } });
@@ -601,6 +642,36 @@ function bindOpts(fn) {
     const o = {}; $app.querySelectorAll('[data-opt]').forEach(x => o[x.dataset.opt] = x.checked); fn(o);
   });
 }
+function emoPaletteHTML(inline) {
+  return `<div class="emopal ${inline ? 'inline' : ''}">${Object.entries(EMOTES).map(([k, l]) => `<div class="emorow"><span class="emok">${EMO_LABEL[k]}</span>${l.map(e => `<button data-emo="${e}">${e}</button>`).join('')}</div>`).join('')}</div>`;
+}
+let lastEmoSent = 0;
+function bindEmo() {
+  $app.querySelectorAll('[data-emo]').forEach(b => b.onclick = () => {
+    if (Date.now() - lastEmoSent < 1200) return toast('Doucement 😅');
+    lastEmoSent = Date.now(); emoOpen = false;
+    send({ type: 'emote', e: b.dataset.emo });
+    if (state && state.phase !== 'lobby') render();
+  });
+}
+function showEmote(pi, e) {
+  const fx = document.getElementById('fx');
+  let el = null;
+  if (sim) el = $app.querySelector(`.simp[data-p="${pi}"]`);
+  else if (state && pi === state.me) el = $app.querySelector('.me') || $app.querySelector(`li[data-p="${pi}"]`);
+  else el = $app.querySelector(`[data-p="${pi}"]`);
+  const r = el ? el.getBoundingClientRect() : { left: innerWidth / 2 - 40, top: innerHeight / 2, width: 80, height: 0 };
+  const players = sim ? G.players : state ? state.players : [];
+  const name = players[pi] ? players[pi].name : '';
+  const d = document.createElement('div');
+  d.className = 'emofly';
+  d.style.left = (r.left + r.width / 2) + 'px';
+  d.style.top = (r.top + Math.min(r.height, 60) / 2) + 'px';
+  d.innerHTML = `<span class="e"></span><span class="n"></span>`;
+  d.querySelector('.e').textContent = e; d.querySelector('.n').textContent = name;
+  fx.appendChild(d);
+  setTimeout(() => d.remove(), 2600);
+}
 function renderLobby() {
   const s = state, h = isHost;
   $app.innerHTML = `<div class="center">
@@ -611,13 +682,14 @@ function renderLobby() {
       ${navigator.share ? '<div class="row" style="margin-top:8px"><button class="ghost" id="share">Partager…</button></div>' : ''}
     </div>
     <div class="box"><h3>Joueurs (${s.players.length}/${MAX_PLAYERS})</h3><ul class="plist">
-      ${s.players.map((p, i) => `<li><span class="grow">${esc(p.name)}${i === s.me ? ' <span class="tag">toi</span>' : ''}</span>
+      ${s.players.map((p, i) => `<li data-p="${i}"><span class="grow">${esc(p.name)}${i === s.me ? ' <span class="tag">toi</span>' : ''}</span>
         ${i === 0 ? '<span class="tag">hôte</span>' : ''}${p.bot ? '<span class="tag">robot</span>' : ''}
         ${h && i > 0 ? `<button class="ghost" data-kick="${i}" style="padding:.3em .7em">✕</button>` : ''}</li>`).join('')}
     </ul></div>
     <div class="box"><h3>Options de jeu</h3>
       ${optsHTML(s.opts || {}, h)}
     </div>
+    <div class="box"><h3>Smileys</h3>${emoPaletteHTML(true)}</div>
     ${h ? `<div class="row"><button class="ghost" id="bot" ${s.players.length >= MAX_PLAYERS ? 'disabled' : ''}>+ Ajouter un robot</button>
            <button class="primary" id="start" ${s.players.length < 2 ? 'disabled' : ''}>Lancer la partie</button></div>
            <p class="sub" style="font-size:.85rem">Garde cette page ouverte : c'est ton appareil qui héberge la partie.</p>`
@@ -636,6 +708,7 @@ function renderLobby() {
     bindOpts(o => send({ type: 'opts', ...o }));
     $app.querySelectorAll('[data-kick]').forEach(b => b.onclick = () => send({ type: 'kick', target: +b.dataset.kick }));
   }
+  bindEmo();
 }
 
 function renderTable() {
@@ -654,7 +727,7 @@ function renderTable() {
       <button class="ghost" id="inv" style="padding:.35em .8em;font-size:.8rem">Inviter</button></div>
     <div class="opps">${others.map(i => {
       const p = s.players[i];
-      return `<div class="opp ${s.cur === i && s.phase === 'play' ? 'turn' : ''} ${p.on ? '' : 'off'}">
+      return `<div data-p="${i}" class="opp ${s.cur === i && s.phase === 'play' ? 'turn' : ''} ${p.on ? '' : 'off'}">
         <div class="nm">${esc(p.name)}${p.bot ? ' 🤖' : ''}</div>
         <div class="cnt"><span class="mini"></span>× ${p.count}</div>
         ${p.called && p.count <= 2 ? '<span class="badge">Dernière !</span>' : ''}
@@ -674,8 +747,10 @@ function renderTable() {
     <div class="log">${s.log.map(l => `<div>${esc(l)}</div>`).join('')}</div>
     <div class="bar">
       <button class="call" id="call" ${canCall ? '' : 'disabled'}>Dernière !</button>
+      <button class="emobtn ${emoOpen ? 'on' : ''}" id="emo" aria-label="Smileys">😀</button>
       ${myTurn && s.drawn !== null ? '<button id="pass">Passer</button>' : ''}
     </div>
+    ${emoOpen ? emoPaletteHTML() : ''}
     <div class="me ${myTurn ? 'turn' : ''}">${esc(me.name)} · ${s.hand.length} carte${s.hand.length > 1 ? 's' : ''}${me.called && s.hand.length <= 2 ? ' · « Dernière ! » annoncée' : ''}${me.unsafe ? ' · ⚠️ tu as oublié de crier !' : ''}</div>
     <div class="hand ${s.hand.length > 10 ? 'many' : ''}">${s.hand.map(c => {
       const ok = myTurn && playable(c) && (s.drawn === null || s.drawn === c.id);
@@ -691,6 +766,8 @@ function renderTable() {
   const deck = document.getElementById('deck');
   deck.onclick = () => { if (myTurn && s.drawn === null) send({ type: 'draw' }); };
   document.getElementById('call').onclick = () => send({ type: 'call' });
+  document.getElementById('emo').onclick = () => { emoOpen = !emoOpen; render(); };
+  bindEmo();
   const pass = document.getElementById('pass'); if (pass) pass.onclick = () => send({ type: 'pass' });
   document.getElementById('inv').onclick = () => {
     const url = shareLink();
@@ -770,7 +847,7 @@ function renderSim() {
     <div class="turnmsg">${G.phase === 'play' ? `Au tour de ${esc(cur.name)}${G.pending ? ` — doit poser un +2/+4 ou piocher ${G.pending}` : ''}${simPaused ? ' (pause)' : '…'}` : ''}</div>
     <div class="log">${G.log.map(l => `<div>${esc(l)}</div>`).join('')}</div>
     <div class="simgrid">${G.players.map((p, i) => `
-      <div class="simp ${G.phase === 'play' && i === G.cur ? 'turn' : ''}">
+      <div data-p="${i}" class="simp ${G.phase === 'play' && i === G.cur ? 'turn' : ''}">
         <div class="simh"><b>${esc(p.name)}</b> <span class="tag">${p.hand.length} carte${p.hand.length > 1 ? 's' : ''}</span>
           ${p.called && p.hand.length <= 2 ? '<span class="badge">Dernière !</span>' : ''}
           ${p.unsafe ? '<span class="badge red">a oublié de crier !</span>' : ''}

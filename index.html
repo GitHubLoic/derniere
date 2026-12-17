@@ -962,15 +962,38 @@ const SOUNDS = {
   dead: () => { tone(400, .9, { type: 'sawtooth', vol: .15, to: 50 }); tone(60, .9, { vol: .4, at: .1 }); },
   win: () => [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, i === 5 ? .5 : .15, { type: 'triangle', vol: .22, at: i * .13 })),
   lose: () => [392, 370, 349, 262].forEach((f, i) => tone(f, i === 3 ? .6 : .25, { type: 'triangle', vol: .2, at: i * .28 })),
-  pop: () => tone(600, .09, { vol: .2, to: 1100 })
+  pop: () => tone(600, .09, { vol: .2, to: 1100 }),
+  // « Ouuuuuuh ! » de foule : des voix désaccordées sur la voyelle « ou », qui glissent vers le grave
+  ooh: (n = 2) => {
+    const a = actx, t0 = a.currentTime, k = Math.min(n, 12), voices = 8 + k, dur = 1.3 + k * .12, vol = Math.min(.05 + k * .012, .16);
+    const out = a.createGain(); out.gain.value = 1;
+    const f1 = a.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 320; f1.Q.value = 4;
+    const f2 = a.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 800; f2.Q.value = 6;
+    const g2 = a.createGain(); g2.gain.value = .35;
+    const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400;
+    out.connect(f1).connect(lp); out.connect(f2).connect(g2).connect(lp); lp.connect(a.destination);
+    for (let i = 0; i < voices; i++) {
+      const base = (i % 3 === 0 ? 210 : 120) * (1 + Math.random() * .35), st = t0 + Math.random() * .18;
+      const o = a.createOscillator(), g = a.createGain(), lfo = a.createOscillator(), lg = a.createGain();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(base * 1.12, st);
+      o.frequency.linearRampToValueAtTime(base * 1.18, st + .35);
+      o.frequency.exponentialRampToValueAtTime(base * .78, st + dur);
+      lfo.frequency.value = 4.5 + Math.random() * 2; lg.gain.value = base * .02; lfo.connect(lg).connect(o.frequency);
+      g.gain.setValueAtTime(0.0001, st); g.gain.exponentialRampToValueAtTime(vol, st + .3);
+      g.gain.setValueAtTime(vol, st + dur * .55); g.gain.exponentialRampToValueAtTime(0.0001, st + dur);
+      o.connect(g).connect(out); o.start(st); o.stop(st + dur + .05); lfo.start(st); lfo.stop(st + dur + .05);
+    }
+    noise(dur * .8, { f: 500, ftype: 'bandpass', vol: .05 + k * .006, q: .8 });
+  }
 };
 const lastPlayed = {};
-function sfx(name, delay = 0) {
+function sfx(name, delay = 0, arg) {
   if (!soundOn || !SOUNDS[name]) return;
   const run = () => {
     const a = audio(); if (!a || a.state !== 'running') return;
     const now = performance.now(); if (now - (lastPlayed[name] || 0) < 60) return; lastPlayed[name] = now;
-    try { SOUNDS[name](); } catch (e) {}
+    try { SOUNDS[name](arg); } catch (e) {}
   };
   delay ? setTimeout(run, delay) : run();
 }
@@ -990,7 +1013,9 @@ function sfxDiff(v) {
   if (v.phase !== 'play') return;
   if (v.top && v.top.id !== p.top) sfx(cardSound(v.top, txt));
   if (/« Dernière ! »/.test(txt)) sfx('call');
-  if (/Contre !/.test(txt)) sfx('catch');
+  if (/Contre !/.test(txt)) { sfx('catch'); sfx('ooh', 350, 2); }
+  const took = [...txt.matchAll(/pioche (\d+) (?:cartes? )?(?:et passe|avant)/g)].map(m => +m[1]).filter(x => x >= 2);
+  if (took.length) sfx('ooh', 250, Math.max(...took));
   if (/échange sa main|mains tournent/.test(txt)) sfx('swap', 150);
   if (/ÉLIMINÉ/.test(txt)) sfx('dead', 250);
   if (v.me >= 0 && v.handLen > p.hand + 0 && !(v.top && v.top.id !== p.top && v.handLen < p.hand)) sfx(v.handLen - p.hand >= 4 ? 'bigdraw' : 'draw', 120);

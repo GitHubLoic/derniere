@@ -44,7 +44,7 @@ Le smiley s'envole au-dessus du joueur, chez tout le monde. Les robots réagisse
 ## Sons
 
 Effets sonores générés par le navigateur (aucun fichier) : carte posée, pioche, à toi de jouer, « Dernière ! »,
-coupe, +2/+4 (avec un « Ouuuuuh ! » de foule quand quelqu'un ramasse), Tornade, Purge, Roulette, échange, élimination, victoire, défaite, smileys.
+coupe, +2/+4 (avec un « Ouuuuuh ! » de foule quand quelqu'un ramasse), Tornade, Purge, Roulette, échange, élimination (suivie d'un éclat de rire), victoire, défaite, smileys.
 Bouton 🔊 / 🔇 en haut de l'écran (le choix est mémorisé).
 
 ## Hébergement (GitHub Pages)

@@ -963,6 +963,27 @@ const SOUNDS = {
   win: () => [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, i === 5 ? .5 : .15, { type: 'triangle', vol: .22, at: i * .13 })),
   lose: () => [392, 370, 349, 262].forEach((f, i) => tone(f, i === 3 ? .6 : .25, { type: 'triangle', vol: .2, at: i * .28 })),
   pop: () => tone(600, .09, { vol: .2, to: 1100 }),
+  // Éclat de rire : plusieurs rieurs, chaque « ha » = souffle + voix sur la voyelle « a »
+  laugh: () => {
+    const a = actx, t0 = a.currentTime;
+    const f1 = a.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 800; f1.Q.value = 3;
+    const f2 = a.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 1250; f2.Q.value = 5;
+    const g2 = a.createGain(); g2.gain.value = .5;
+    const bus = a.createGain(); bus.gain.value = 3.2;
+    bus.connect(f1).connect(a.destination); bus.connect(f2).connect(g2).connect(a.destination);
+    const people = [[150, .15, 7], [230, .13, 8], [310, .12, 9], [190, .17, 6], [270, .14, 8]];
+    people.forEach(([pitch, gap, count], who) => {
+      const start = t0 + who * .09 + Math.random() * .1;
+      for (let i = 0; i < count; i++) {
+        const t = start + i * gap * (1 + i * .04), f = pitch * (1.25 - i * .045) * (1 + Math.random() * .05), d = gap * .7;
+        const o = a.createOscillator(), g = a.createGain();
+        o.type = 'sawtooth'; o.frequency.setValueAtTime(f * 1.08, t); o.frequency.exponentialRampToValueAtTime(f * .9, t + d);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(.18, t + .02); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+        o.connect(g).connect(bus); o.start(t); o.stop(t + d + .02);
+        noise(.04, { f: 1800, ftype: 'bandpass', vol: .12, at: t - t0 - .005, q: .7 });
+      }
+    });
+  },
   // « Ouuuuuuh ! » de foule : des voix désaccordées sur la voyelle « ou », qui glissent vers le grave
   ooh: (n = 2) => {
     const a = actx, t0 = a.currentTime, k = Math.min(n, 12), voices = 8 + k, dur = 1.3 + k * .12, vol = Math.min(.05 + k * .012, .16);
@@ -1017,7 +1038,7 @@ function sfxDiff(v) {
   const took = [...txt.matchAll(/pioche (\d+) (?:cartes? )?(?:et passe|avant)/g)].map(m => +m[1]).filter(x => x >= 2);
   if (took.length) sfx('ooh', 250, Math.max(...took));
   if (/échange sa main|mains tournent/.test(txt)) sfx('swap', 150);
-  if (/ÉLIMINÉ/.test(txt)) sfx('dead', 250);
+  if (/ÉLIMINÉ/.test(txt)) { sfx('dead', 250); sfx('laugh', 1000); }
   if (v.me >= 0 && v.handLen > p.hand + 0 && !(v.top && v.top.id !== p.top && v.handLen < p.hand)) sfx(v.handLen - p.hand >= 4 ? 'bigdraw' : 'draw', 120);
   if (v.myTurn && !p.my) sfx('turn', 300);
 }

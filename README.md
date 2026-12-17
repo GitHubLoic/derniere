@@ -20,6 +20,13 @@ Jeu de cartes de défausse multijoueur en ligne, à jouer entre amis en se parta
 - Le premier qui vide sa main gagne la manche et marque les points des cartes restantes
   (chiffres = valeur, actions = 20, jokers = 50).
 
+## Options (cochées par l'hôte dans le salon)
+
+- **✂️ Coupe** : si quelqu'un pose une carte et que tu as exactement la même (même couleur, même symbole),
+  tu peux la poser tout de suite, même hors de ton tour. Le jeu repart après toi.
+- **Cumul des +2** : face à un +2 / +4, renvoie un +2 / +4 et le total passe au joueur d'après ;
+  celui qui ne peut pas pioche tout. Avec la Coupe, on peut aussi couper un +2 avec le même +2.
+
 ## Hébergement (GitHub Pages)
 
 Settings → Pages → *Deploy from a branch* → `main` / `/ (root)` → Save.

@@ -119,6 +119,21 @@
   .simhand .card{border-width:2px;border-radius:7px;cursor:default}
   .simhand .card .k{font-size:calc(var(--cw)*.18)}
   .simhand .card.drawn{outline:2px solid var(--j);outline-offset:1px}
+  .mid .pile.disc .card{--cw:150px;--ch:222px;border-width:4px;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.55)}
+  @media (min-width:700px){ .mid .pile.disc .card{--cw:220px;--ch:326px;border-width:5px;border-radius:20px} }
+  @media (max-width:360px){ .mid .pile.disc .card{--cw:128px;--ch:190px} }
+  .info{min-width:60px!important}
+  .pend{position:absolute;top:-14px;right:-14px;background:var(--r);color:#fff;font-weight:900;font-size:1.4rem;padding:6px 12px;border-radius:99px;
+    box-shadow:0 0 0 3px #fff,0 6px 16px rgba(0,0,0,.5);animation:pop .4s}
+  @keyframes pop{0%{transform:scale(.4)}70%{transform:scale(1.2)}}
+  .hand .card.cut{transform:translateY(-12px);box-shadow:0 0 0 3px var(--v),0 0 22px var(--v)}
+  .cuthint{display:inline-block;margin-left:6px;color:var(--v)}
+  .opts{display:flex;flex-direction:column;gap:8px}
+  .opt{display:flex;gap:10px;align-items:flex-start;background:rgba(0,0,0,.2);border:2px solid transparent;border-radius:12px;padding:10px;cursor:pointer}
+  .opt.on{border-color:var(--v)}
+  .opt input{width:22px;height:22px;flex:none;margin:2px 0 0;accent-color:var(--v)}
+  .opt small{display:block;color:var(--muted);font-size:.82rem;margin-top:2px}
+  .tog.on{background:rgba(46,196,160,.25);color:#bff5e6}
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#ff6b5b;color:#fff;padding:10px 16px;border-radius:12px;font-weight:600;
     opacity:0;pointer-events:none;transition:opacity .25s;z-index:20;max-width:90vw;text-align:center}
   #toast.show{opacity:1}
@@ -172,7 +187,7 @@ function toast(msg) {
 }
 
 /* ============================ MOTEUR (hôte) ============================ */
-const G = { players: [], deck: [], discard: [], color: 'r', cur: 0, dir: 1, phase: 'lobby', drawn: null, winner: null, log: [], round: 0, lastPts: 0 };
+const G = { players: [], deck: [], discard: [], color: 'r', cur: 0, dir: 1, phase: 'lobby', drawn: null, winner: null, log: [], round: 0, lastPts: 0, pending: 0, opts: { cut: false, stack: false } };
 
 function makeDeck() {
   let id = 0; const d = [];
@@ -186,7 +201,17 @@ function makeDeck() {
   return d;
 }
 const topCard = () => G.discard[G.discard.length - 1];
-const isPlayable = c => c.c === 'w' || c.c === G.color || c.v === topCard().v;
+/* Règles partagées hôte / joueurs : top = carte du dessus, color = couleur demandée, pending = cartes à piocher cumulées. */
+function rulePlay(c, top, color, pending) {
+  if (pending > 0) return c.v === '+4' || (c.v === '+2' && top.v === '+2');
+  return c.c === 'w' || c.c === color || c.v === top.v;
+}
+function ruleCut(c, top, pending, opts) {
+  if (!opts.cut || !top || c.c === 'w' || c.c !== top.c || c.v !== top.v) return false;
+  return pending === 0 || (opts.stack && c.v === '+2');
+}
+const isPlayable = c => rulePlay(c, topCard(), G.color, G.pending);
+const canCut = c => ruleCut(c, topCard(), G.pending, G.opts);
 const nextIdx = (from, steps = 1) => { const n = G.players.length; return (((from + G.dir * steps) % n) + n) % n; };
 const cardLabel = c => c.c === 'w' ? (c.v === '+4' ? 'un Joker +4' : 'un Joker') : `${GLYPH[c.v] || c.v} ${COLOR_NAME[c.c]}`;
 const points = c => /^\d$/.test(c.v) ? +c.v : c.c === 'w' ? 50 : 20;
@@ -216,7 +241,7 @@ function startRound() {
   let c;
   while (true) { c = G.deck.pop(); if (/^\d$/.test(c.v)) break; G.deck.unshift(c); }
   G.discard.push(c); G.color = c.c;
-  G.dir = 1; G.cur = G.round % G.players.length; G.drawn = null; G.winner = null; G.phase = 'play';
+  G.dir = 1; G.cur = G.round % G.players.length; G.drawn = null; G.pending = 0; G.winner = null; G.phase = 'play';
   G.round++; G.log = [];
   log(`Manche ${G.round} ! ${G.players[G.cur].name} commence.`);
 }
@@ -247,6 +272,10 @@ function actInner(pi, p, a) {
       if (n < 2) return 'Il faut au moins 2 joueurs (ajoute un robot !)';
       startRound(); return;
     }
+    case 'opts': {
+      if (pi !== 0 || G.phase === 'play') return;
+      G.opts = { cut: !!a.cut, stack: !!a.stack }; return;
+    }
     case 'addbot': {
       if (pi !== 0 || G.phase !== 'lobby') return;
       if (n >= MAX_PLAYERS) return 'Table complète';
@@ -276,27 +305,38 @@ function actInner(pi, p, a) {
     }
     case 'play': {
       if (G.phase !== 'play') return;
-      if (G.cur !== pi) return "Ce n'est pas ton tour";
       const k = p.hand.findIndex(c => c.id === a.id);
       if (k < 0) return 'Carte introuvable';
       const card = p.hand[k];
-      if (G.drawn !== null && card.id !== G.drawn) return 'Tu ne peux jouer que la carte piochée (ou passer)';
-      if (!isPlayable(card)) return 'Cette carte ne peut pas être posée';
+      const cut = G.cur !== pi;
+      if (cut) {
+        if (!canCut(card)) return G.opts.cut ? 'Pour couper, il faut la carte identique (même couleur, même symbole)' : "Ce n'est pas ton tour";
+      } else {
+        if (G.drawn !== null && card.id !== G.drawn) return 'Tu ne peux jouer que la carte piochée (ou passer)';
+        if (!isPlayable(card)) return G.pending ? `Pose un +2 / +4 ou pioche ${G.pending} cartes` : 'Cette carte ne peut pas être posée';
+      }
       if (card.c === 'w' && !COLORS.includes(a.color)) return 'Choisis une couleur';
       G.players.forEach((q, i) => { if (i !== pi) q.unsafe = false; });
       p.hand.splice(k, 1); G.discard.push(card); G.drawn = null;
       G.color = card.c === 'w' ? a.color : card.c;
-      log(`${p.name} pose ${cardLabel(card)}${card.c === 'w' ? ' → ' + COLOR_NAME[G.color] : ''}.`);
+      log(`${cut ? '✂️ Coupe ! ' : ''}${p.name} pose ${cardLabel(card)}${card.c === 'w' ? ' → ' + COLOR_NAME[G.color] : ''}.`);
       if (p.hand.length === 1 && !p.called) p.unsafe = true;
       const victim = G.players[nextIdx(pi)];
       switch (card.v) {
         case 'skip': log(`${victim.name} passe son tour.`); G.cur = nextIdx(pi, 2); break;
         case 'rev': G.dir *= -1; G.cur = n === 2 ? pi : nextIdx(pi); log('Changement de sens !'); break;
-        case '+2': drawCards(victim, 2); log(`${victim.name} pioche 2 et passe.`); G.cur = nextIdx(pi, 2); break;
-        case '+4': drawCards(victim, 4); log(`${victim.name} pioche 4 et passe.`); G.cur = nextIdx(pi, 2); break;
+        case '+2': case '+4': {
+          const k2 = card.v === '+2' ? 2 : 4;
+          if (G.opts.stack) { G.pending += k2; G.cur = nextIdx(pi); log(`${victim.name} doit poser un +2/+4… ou piocher ${G.pending} !`); }
+          else { drawCards(victim, k2); log(`${victim.name} pioche ${k2} et passe.`); G.cur = nextIdx(pi, 2); }
+          break;
+        }
         default: G.cur = nextIdx(pi);
       }
-      if (p.hand.length === 0) endRound(pi);
+      if (p.hand.length === 0) {
+        if (G.pending) { drawCards(G.players[G.cur], G.pending); G.pending = 0; }
+        endRound(pi);
+      }
       return;
     }
     case 'draw': {
@@ -304,6 +344,10 @@ function actInner(pi, p, a) {
       if (G.cur !== pi) return "Ce n'est pas ton tour";
       if (G.drawn !== null) return 'Tu as déjà pioché : joue la carte ou passe';
       G.players.forEach((q, i) => { if (i !== pi) q.unsafe = false; });
+      if (G.pending) {
+        const k3 = G.pending; G.pending = 0; drawCards(p, k3);
+        log(`${p.name} pioche ${k3} cartes et passe.`); G.cur = nextIdx(pi); return;
+      }
       const before = p.hand.length;
       drawCards(p, 1);
       const c = p.hand.length > before ? p.hand[p.hand.length - 1] : null;
@@ -325,7 +369,7 @@ function viewFor(pi) {
     players: G.players.map(q => ({ name: q.name, count: q.hand.length, bot: !!q.bot, on: !!(q.bot || q.local || (q.conn && q.conn.open)), called: q.called, unsafe: q.unsafe, score: q.score })),
     hand: (G.players[pi].hand || []).slice().sort(sortCards),
     top: G.discard.length ? topCard() : null, color: G.color, cur: G.cur, dir: G.dir, deck: G.deck.length,
-    drawn: G.cur === pi ? G.drawn : null, log: G.log.slice(), winner: G.winner, lastPts: G.lastPts
+    drawn: G.cur === pi ? G.drawn : null, pending: G.pending, opts: G.opts, log: G.log.slice(), winner: G.winner, lastPts: G.lastPts
   };
 }
 const ORDER = 'rjvbw';
@@ -340,9 +384,9 @@ function broadcast() {
 }
 
 /* ------------------- robots (et joueurs déconnectés) ------------------- */
-let autoTimer = null, catchTimer = null;
+let autoTimer = null, catchTimer = null, cutTimer = null;
 function scheduleAuto() {
-  clearTimeout(autoTimer); clearTimeout(catchTimer);
+  clearTimeout(autoTimer); clearTimeout(catchTimer); clearTimeout(cutTimer);
   if (sim && simPaused) return;
   const f = sim ? simSpeed : 1;
   if (sim && G.phase === 'over') { autoTimer = setTimeout(() => { if (sim && !simPaused) { startRound(); broadcast(); } }, 3500 * f); return; }
@@ -362,6 +406,14 @@ function scheduleAuto() {
       const t = G.players[target];
       if (G.phase === 'play' && t && t.unsafe && t.hand.length === 1) act(bots[Math.floor(Math.random() * bots.length)], { type: 'catch', target });
     }, (2200 + Math.random() * 2000) * f);
+  }
+  if (G.opts.cut) {
+    const cands = [];
+    G.players.forEach((q, i) => { if (q.bot && i !== G.cur) { const c = q.hand.find(canCut); if (c) cands.push([i, c.id]); } });
+    if (cands.length && Math.random() < 0.55) {
+      const [ci, cid] = cands[Math.floor(Math.random() * cands.length)], topId = topCard().id;
+      cutTimer = setTimeout(() => { if (G.phase === 'play' && topCard().id === topId) act(ci, { type: 'play', id: cid, color: 'r' }); }, (650 + Math.random() * 1100) * f);
+    }
   }
 }
 function bestColor(hand, except) {
@@ -505,6 +557,7 @@ function rulesHTML() {
   <p>Chaque joueur reçoit 7 cartes. À ton tour, pose une carte de la <b>même couleur</b> ou du <b>même symbole</b> que la carte du dessus. Sinon, pioche une carte : si elle est jouable tu peux la poser, sinon ton tour passe.</p>
   <p><b>⊘</b> le suivant passe son tour · <b>⇄</b> changement de sens · <b>+2</b> le suivant pioche 2 et passe · <b>★ Joker</b> tu choisis la couleur · <b>+4</b> Joker, le suivant pioche 4 et passe.</p>
   <p>Quand il ne te reste qu'une carte, appuie sur <b>« Dernière ! »</b> (dès que tu en as 2 en main, avant de jouer). Si tu oublies, les autres peuvent crier <b>« Contre ! »</b> avant que le joueur suivant ne joue : tu pioches 2 cartes.</p>
+  <p><b>Options</b> (choisies par l'hôte dans le salon) : <b>✂️ Coupe</b> — si tu as exactement la même carte que celle qui vient d'être posée, pose-la tout de suite, même hors de ton tour ; le jeu repart après toi. <b>Cumul des +2</b> — face à un +2 / +4, renvoie un +2 / +4 et le total passe au suivant ; celui qui ne peut pas pioche tout.</p>
   <p>Le premier à vider sa main gagne la manche et marque les points des cartes restantes des autres (chiffres = valeur, actions = 20, jokers = 50).</p></details>`;
 }
 
@@ -535,6 +588,19 @@ function renderHome() {
   if (!myName) nameEl.focus();
 }
 
+const OPTS = [
+  ['cut', '✂️ Coupe', 'Si quelqu\'un pose une carte et que tu as exactement la même (même couleur, même symbole), tu peux la poser tout de suite, même si ce n\'est pas ton tour. Le jeu repart après toi.'],
+  ['stack', 'Cumul des +2', 'Un +2 (ou +4) ne fait plus piocher tout de suite : le suivant peut renvoyer un +2 / +4 et le total passe au joueur d\'après. Celui qui ne peut pas pioche tout. Avec la Coupe, on peut aussi couper un +2 avec le même +2.']
+];
+function optsHTML(o, editable) {
+  return `<div class="opts">${OPTS.map(([k, t, d]) => `<label class="opt ${o[k] ? 'on' : ''}"><input type="checkbox" data-opt="${k}" ${o[k] ? 'checked' : ''} ${editable ? '' : 'disabled'}>
+    <span><b>${t}</b><small>${d}</small></span></label>`).join('')}</div>`;
+}
+function bindOpts(fn) {
+  $app.querySelectorAll('[data-opt]').forEach(i => i.onchange = () => {
+    const o = {}; $app.querySelectorAll('[data-opt]').forEach(x => o[x.dataset.opt] = x.checked); fn(o);
+  });
+}
 function renderLobby() {
   const s = state, h = isHost;
   $app.innerHTML = `<div class="center">
@@ -549,6 +615,9 @@ function renderLobby() {
         ${i === 0 ? '<span class="tag">hôte</span>' : ''}${p.bot ? '<span class="tag">robot</span>' : ''}
         ${h && i > 0 ? `<button class="ghost" data-kick="${i}" style="padding:.3em .7em">✕</button>` : ''}</li>`).join('')}
     </ul></div>
+    <div class="box"><h3>Options de jeu</h3>
+      ${optsHTML(s.opts || {}, h)}
+    </div>
     ${h ? `<div class="row"><button class="ghost" id="bot" ${s.players.length >= MAX_PLAYERS ? 'disabled' : ''}>+ Ajouter un robot</button>
            <button class="primary" id="start" ${s.players.length < 2 ? 'disabled' : ''}>Lancer la partie</button></div>
            <p class="sub" style="font-size:.85rem">Garde cette page ouverte : c'est ton appareil qui héberge la partie.</p>`
@@ -564,6 +633,7 @@ function renderLobby() {
   if (h) {
     document.getElementById('bot').onclick = () => send({ type: 'addbot' });
     document.getElementById('start').onclick = () => send({ type: 'start' });
+    bindOpts(o => send({ type: 'opts', ...o }));
     $app.querySelectorAll('[data-kick]').forEach(b => b.onclick = () => send({ type: 'kick', target: +b.dataset.kick }));
   }
 }
@@ -571,14 +641,16 @@ function renderLobby() {
 function renderTable() {
   const s = state, me = s.players[s.me], myTurn = s.phase === 'play' && s.cur === s.me;
   const COLORV = { r: 'var(--r)', j: 'var(--j)', v: 'var(--v)', b: 'var(--b)' };
-  const playable = c => c.c === 'w' || c.c === s.color || (s.top && c.v === s.top.v);
+  const opts = s.opts || {}, pend = s.pending || 0;
+  const playable = c => !!s.top && rulePlay(c, s.top, s.color, pend);
+  const cuttable = c => s.phase === 'play' && ruleCut(c, s.top, pend, opts);
   const curName = s.players[s.cur] ? s.players[s.cur].name : '';
   const others = [];
   for (let k = 1; k < s.players.length; k++) others.push((s.me + k) % s.players.length);
   const canCall = s.phase === 'play' && s.hand.length <= 2 && s.hand.length > 0 && !me.called;
 
   $app.innerHTML = `<div class="table">
-    <div class="top"><span>Partie <b>${esc(s.code)}</b> · manche ${s.round}</span><span class="grow"></span>
+    <div class="top"><span>Partie <b>${esc(s.code)}</b> · manche ${s.round}${opts.cut ? ' · <span class="tag">✂️ Coupe</span>' : ''}${opts.stack ? ' · <span class="tag">Cumul +2</span>' : ''}</span><span class="grow"></span>
       <button class="ghost" id="inv" style="padding:.35em .8em;font-size:.8rem">Inviter</button></div>
     <div class="opps">${others.map(i => {
       const p = s.players[i];
@@ -592,13 +664,13 @@ function renderTable() {
     }).join('')}</div>
     <div class="mid">
       <div class="pile">${backHTML(myTurn && s.drawn === null ? 'click' : '', 'id="deck"')}<div class="lbl">Pioche (${s.deck})</div></div>
-      <div class="pile">${s.top ? cardHTML(s.top, '', 'tabindex="-1"') : ''}<div class="lbl">Défausse</div></div>
+      <div class="pile disc">${s.top ? cardHTML(s.top, '', 'tabindex="-1"') : ''}${pend ? `<div class="pend">+${pend}</div>` : ''}<div class="lbl">Défausse</div></div>
       <div class="info">
         <div class="dot" style="background:${COLORV[s.color]};color:${COLORV[s.color]}" title="Couleur demandée"></div>
         <div class="dir" title="Sens du jeu">${s.dir === 1 ? '↻' : '↺'}</div>
       </div>
     </div>
-    <div class="turnmsg">${s.phase === 'play' ? (myTurn ? (s.drawn !== null ? 'Tu peux jouer la carte piochée ou passer' : 'À toi de jouer !') : `Au tour de ${esc(curName)}…`) : ''}</div>
+    <div class="turnmsg">${s.phase === 'play' ? (myTurn ? (pend ? `Pose un +2 / +4 ou pioche ${pend} cartes !` : s.drawn !== null ? 'Tu peux jouer la carte piochée ou passer' : 'À toi de jouer !') : `Au tour de ${esc(curName)}…` + (s.hand.some(cuttable) ? ' <span class="cuthint">✂️ Tu peux couper !</span>' : '')) : ''}</div>
     <div class="log">${s.log.map(l => `<div>${esc(l)}</div>`).join('')}</div>
     <div class="bar">
       <button class="call" id="call" ${canCall ? '' : 'disabled'}>Dernière !</button>
@@ -607,7 +679,8 @@ function renderTable() {
     <div class="me ${myTurn ? 'turn' : ''}">${esc(me.name)} · ${s.hand.length} carte${s.hand.length > 1 ? 's' : ''}${me.called && s.hand.length <= 2 ? ' · « Dernière ! » annoncée' : ''}${me.unsafe ? ' · ⚠️ tu as oublié de crier !' : ''}</div>
     <div class="hand ${s.hand.length > 10 ? 'many' : ''}">${s.hand.map(c => {
       const ok = myTurn && playable(c) && (s.drawn === null || s.drawn === c.id);
-      return cardHTML(c, (myTurn ? (ok ? 'ok' : 'no') : '') + (s.drawn === c.id ? ' drawn' : ''), `data-id="${c.id}"`);
+      const cutOk = !myTurn && cuttable(c);
+      return cardHTML(c, (myTurn ? (ok ? 'ok' : 'no') : cutOk ? 'ok cut' : '') + (s.drawn === c.id ? ' drawn' : ''), `data-id="${c.id}"`);
     }).join('')}</div>
   </div>
   ${s.phase === 'over' ? overHTML() : ''}
@@ -628,7 +701,7 @@ function renderTable() {
   $app.querySelectorAll('.hand .card').forEach(b => b.onclick = () => {
     const c = s.hand.find(x => x.id === +b.dataset.id);
     if (!c) return;
-    if (!myTurn) return toast("Ce n'est pas ton tour");
+    if (!myTurn) { if (cuttable(c)) return send({ type: 'play', id: c.id, color: 'r' }); return toast(opts.cut ? 'Tu ne peux couper qu\'avec la carte identique' : "Ce n'est pas ton tour"); }
     if (!b.classList.contains('ok')) return toast(s.drawn !== null ? 'Joue la carte piochée ou passe' : 'Cette carte ne peut pas être posée');
     if (c.c === 'w') { pendingWild = c.id; render(); return; }
     send({ type: 'play', id: c.id });
@@ -668,6 +741,8 @@ function renderSim() {
       <button class="ghost sbtn" id="pause"></button>
       <select id="speed" class="sbtn">${speeds.map(([v, l]) => `<option value="${v}" ${v === simSpeed ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <select id="count" class="sbtn">${[2, 3, 4, 5, 6].map(n => `<option value="${n}" ${n === simCount ? 'selected' : ''}>${n} robots</option>`).join('')}</select>
+      <button class="ghost sbtn tog" id="o-cut"></button>
+      <button class="ghost sbtn tog" id="o-stack"></button>
       <button class="ghost sbtn" id="restart">↺ Nouvelle</button>
       <button class="ghost sbtn" id="quit">✕</button>
     </div><div id="simbody"></div></div>`;
@@ -675,20 +750,24 @@ function renderSim() {
     document.getElementById('speed').onchange = e => { simSpeed = +e.target.value; scheduleAuto(); };
     document.getElementById('count').onchange = e => { simCount = +e.target.value; startSim(); };
     document.getElementById('restart').onclick = startSim;
+    for (const k of ['cut', 'stack']) document.getElementById('o-' + k).onclick = () => { G.opts = { ...G.opts, [k]: !G.opts[k] }; if (k === 'stack' && !G.opts.stack && G.pending) { const v = G.players[G.cur]; drawCards(v, G.pending); G.pending = 0; G.cur = nextIdx(G.cur); } broadcast(); };
     document.getElementById('quit').onclick = () => { sim = false; clearTimeout(autoTimer); clearTimeout(catchTimer); state = null; screen = 'home'; render(); };
   }
   document.getElementById('simtitle').textContent = `Simulation · manche ${G.round}`;
   document.getElementById('pause').textContent = simPaused ? '▶ Reprendre' : '⏸ Pause';
+  document.getElementById('o-cut').textContent = (G.opts.cut ? '☑' : '☐') + ' Coupe';
+  document.getElementById('o-stack').textContent = (G.opts.stack ? '☑' : '☐') + ' Cumul +2';
+  document.getElementById('o-cut').classList.toggle('on', G.opts.cut); document.getElementById('o-stack').classList.toggle('on', G.opts.stack);
   document.getElementById('simbody').innerHTML = `
     <div class="mid" style="flex:none;padding:14px 10px 26px">
       <div class="pile">${backHTML('', 'tabindex="-1"')}<div class="lbl">Pioche (${G.deck.length})</div></div>
-      <div class="pile">${G.discard.length ? cardHTML(topCard(), '', 'tabindex="-1"') : ''}<div class="lbl">Défausse</div></div>
+      <div class="pile disc">${G.discard.length ? cardHTML(topCard(), '', 'tabindex="-1"') : ''}${G.pending ? `<div class="pend">+${G.pending}</div>` : ''}<div class="lbl">Défausse</div></div>
       <div class="info">
         <div class="dot" style="background:${COLORV[G.color]};color:${COLORV[G.color]}"></div>
         <div class="dir">${G.dir === 1 ? '↻' : '↺'}</div>
       </div>
     </div>
-    <div class="turnmsg">${G.phase === 'play' ? `Au tour de ${esc(cur.name)}${simPaused ? ' (pause)' : '…'}` : ''}</div>
+    <div class="turnmsg">${G.phase === 'play' ? `Au tour de ${esc(cur.name)}${G.pending ? ` — doit poser un +2/+4 ou piocher ${G.pending}` : ''}${simPaused ? ' (pause)' : '…'}` : ''}</div>
     <div class="log">${G.log.map(l => `<div>${esc(l)}</div>`).join('')}</div>
     <div class="simgrid">${G.players.map((p, i) => `
       <div class="simp ${G.phase === 'play' && i === G.cur ? 'turn' : ''}">

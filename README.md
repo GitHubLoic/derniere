@@ -41,6 +41,12 @@ Jeu de cartes de défausse multijoueur en ligne, à jouer entre amis en se parta
 Bouton 😀 (et palette dans le salon) : Content 😄🥳😍👍😎, Triste 😢😭😩💀🙏, Provoc 😜😏🤡😈🐢🥱.
 Le smiley s'envole au-dessus du joueur, chez tout le monde. Les robots réagissent aussi.
 
+## Sons
+
+Effets sonores générés par le navigateur (aucun fichier) : carte posée, pioche, à toi de jouer, « Dernière ! »,
+coupe, +2/+4, Tornade, Purge, Roulette, échange, élimination, victoire, défaite, smileys.
+Bouton 🔊 / 🔇 en haut de l'écran (le choix est mémorisé).
+
 ## Hébergement (GitHub Pages)
 
 Settings → Pages → *Deploy from a branch* → `main` / `/ (root)` → Save.

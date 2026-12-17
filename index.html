@@ -173,6 +173,7 @@
   .opp.dead,.simp.dead{opacity:.35;filter:grayscale(1)}
   .tag.carn{background:#7a0000;color:#fff}
   .danger{color:var(--r);font-weight:800}
+  .snd{font-size:1rem;padding:.3em .55em;margin-right:6px}
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#ff6b5b;color:#fff;padding:10px 16px;border-radius:12px;font-weight:600;
     opacity:0;pointer-events:none;transition:opacity .25s;z-index:20;max-width:90vw;text-align:center}
   #toast.show{opacity:1}
@@ -285,7 +286,7 @@ const activeCount = () => G.players.filter(q => !q.out).length;
 const cardLabel = c => c.c === 'w' ? (c.v === 'wild' ? 'un Joker' : c.v === 'roul' ? 'une 🎯 Roulette' : `un Joker ${c.v}`) : `${CNAME[c.v] ? GLYPH[c.v] + ' ' + CNAME[c.v] : GLYPH[c.v] || c.v} ${COLOR_NAME[c.c]}`;
 const points = c => /^\d$/.test(c.v) ? +c.v : c.c === 'w' ? 50 : 20;
 
-function log(m) { G.log.push(m); if (G.log.length > 4) G.log.shift(); }
+function log(m) { G.log.push(m); G.logSeq = (G.logSeq || 0) + 1; if (G.log.length > 4) G.log.shift(); }
 
 function refill() {
   if (G.discard.length <= 1) return;
@@ -545,7 +546,7 @@ function viewFor(pi) {
     players: G.players.map(q => ({ name: q.name, out: !!q.out, count: q.hand.length, bot: !!q.bot, on: !!(q.bot || q.local || (q.conn && q.conn.open)), called: q.called, unsafe: q.unsafe, score: q.score })),
     hand: (G.players[pi].hand || []).slice().sort(sortCards),
     top: G.discard.length ? topCard() : null, color: G.color, cur: G.cur, dir: G.dir, deck: G.deck.length,
-    drawn: G.cur === pi ? G.drawn : null, pending: G.pending, opts: G.opts, log: G.log.slice(), winner: G.winner, lastPts: G.lastPts
+    drawn: G.cur === pi ? G.drawn : null, pending: G.pending, opts: G.opts, log: G.log.slice(), logSeq: G.logSeq || 0, winner: G.winner, lastPts: G.lastPts
   };
 }
 const ORDER = 'rjvbw';
@@ -911,9 +912,98 @@ function render() {
     return;
   }
   if (!state) return;
-  if (sim) return renderSim();
-  if (state.phase === 'lobby') return renderLobby();
-  renderTable();
+  if (sim) { sfxDiff(simView()); renderSim(); return bindSnd(); }
+  sfxDiff({ top: state.top, log: state.log, logSeq: state.logSeq, phase: state.phase, winner: state.winner, me: state.me, round: state.round,
+    myTurn: state.phase === 'play' && state.cur === state.me, handLen: state.hand.length });
+  if (state.phase === 'lobby') renderLobby(); else renderTable();
+  bindSnd();
+}
+
+/* ============================== SONS ==============================
+   Tous synthétisés avec Web Audio : aucun fichier à charger. */
+let soundOn = localStorage.getItem('dc-sound') !== '0', actx = null;
+function audio() {
+  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
+  if (actx.state === 'suspended') actx.resume().catch(() => {});
+  return actx;
+}
+['pointerdown', 'keydown', 'touchend'].forEach(ev => addEventListener(ev, () => { if (soundOn) audio(); }, { capture: true, passive: true }));
+function tone(f, d, { type = 'sine', vol = .25, to = null, at = 0 } = {}) {
+  const a = actx, t = a.currentTime + at, o = a.createOscillator(), g = a.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + d);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + .01); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t + d + .02);
+}
+function noise(d, { vol = .3, f = 1200, ftype = 'bandpass', to = null, at = 0, q = 1 } = {}) {
+  const a = actx, t = a.currentTime + at, n = Math.floor(a.sampleRate * d), b = a.createBuffer(1, n, a.sampleRate), x = b.getChannelData(0);
+  for (let i = 0; i < n; i++) x[i] = Math.random() * 2 - 1;
+  const src = a.createBufferSource(), fl = a.createBiquadFilter(), g = a.createGain();
+  src.buffer = b; fl.type = ftype; fl.Q.value = q; fl.frequency.setValueAtTime(f, t); if (to) fl.frequency.exponentialRampToValueAtTime(to, t + d);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+  src.connect(fl).connect(g).connect(a.destination); src.start(t);
+}
+const SOUNDS = {
+  card: () => { noise(.09, { f: 2500, ftype: 'highpass', vol: .35 }); tone(180, .06, { vol: .15, at: .02 }); },
+  deal: () => { for (let i = 0; i < 6; i++) noise(.06, { f: 3000, ftype: 'highpass', vol: .25, at: i * .07 }); },
+  draw: () => noise(.14, { f: 900, to: 2200, vol: .25 }),
+  bigdraw: () => { for (let i = 0; i < 5; i++) noise(.1, { f: 900 + i * 200, vol: .25, at: i * .08 }); tone(110, .4, { type: 'triangle', vol: .2, to: 70, at: .1 }); },
+  turn: () => { tone(880, .12, { vol: .18 }); tone(1320, .2, { vol: .18, at: .11 }); },
+  call: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, .14, { type: 'square', vol: .09, at: i * .07 })),
+  catch: () => { tone(140, .45, { type: 'sawtooth', vol: .18 }); tone(147, .45, { type: 'sawtooth', vol: .12 }); },
+  hit: () => { tone(160, .45, { type: 'sine', vol: .45, to: 35 }); noise(.25, { f: 400, ftype: 'lowpass', vol: .45 }); },
+  boom: () => { tone(90, .8, { type: 'sine', vol: .6, to: 25 }); noise(.6, { f: 800, to: 80, ftype: 'lowpass', vol: .6 }); },
+  skip: () => { tone(330, .08, { type: 'square', vol: .1 }); tone(220, .12, { type: 'square', vol: .1, at: .09 }); },
+  rev: () => { tone(400, .18, { vol: .2, to: 900 }); tone(900, .18, { vol: .2, to: 400, at: .18 }); },
+  slash: () => noise(.18, { f: 6000, to: 1500, ftype: 'highpass', vol: .4 }),
+  fire: () => { noise(.7, { f: 500, to: 2500, vol: .35, q: .7 }); tone(80, .6, { type: 'sawtooth', vol: .06 }); },
+  roul: () => { for (let i = 0; i < 12; i++) tone(1400, .03, { type: 'square', vol: .06, at: i * (.04 + i * .008) }); },
+  tornado: () => { noise(.9, { f: 300, to: 3000, vol: .35, q: 2 }); noise(.9, { f: 3000, to: 300, vol: .2, q: 2, at: .2 }); },
+  swap: () => { noise(.2, { f: 800, to: 3000, vol: .3 }); noise(.2, { f: 3000, to: 800, vol: .3, at: .22 }); },
+  dead: () => { tone(400, .9, { type: 'sawtooth', vol: .15, to: 50 }); tone(60, .9, { vol: .4, at: .1 }); },
+  win: () => [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, i === 5 ? .5 : .15, { type: 'triangle', vol: .22, at: i * .13 })),
+  lose: () => [392, 370, 349, 262].forEach((f, i) => tone(f, i === 3 ? .6 : .25, { type: 'triangle', vol: .2, at: i * .28 })),
+  pop: () => tone(600, .09, { vol: .2, to: 1100 })
+};
+const lastPlayed = {};
+function sfx(name, delay = 0) {
+  if (!soundOn || !SOUNDS[name]) return;
+  const run = () => {
+    const a = audio(); if (!a || a.state !== 'running') return;
+    const now = performance.now(); if (now - (lastPlayed[name] || 0) < 60) return; lastPlayed[name] = now;
+    try { SOUNDS[name](); } catch (e) {}
+  };
+  delay ? setTimeout(run, delay) : run();
+}
+function cardSound(top, txt) {
+  if (/Coupe/.test(txt)) return 'slash';
+  if (DRAW[top.v]) return 'hit';
+  return { skip: 'skip', rev: 'rev', tornado: 'tornado', purge: 'fire', roul: 'roul' }[top.v] || 'card';
+}
+let prevS = null;
+function sfxDiff(v) {
+  const p = prevS;
+  prevS = { top: v.top ? v.top.id : null, seq: v.logSeq || 0, phase: v.phase, my: !!v.myTurn, hand: v.handLen || 0, round: v.round };
+  if (!p) return;
+  if (v.phase === 'play' && (p.phase !== 'play' || p.round !== v.round)) { sfx('deal'); if (v.myTurn) sfx('turn', 500); return; }
+  const fresh = v.log.slice(-Math.max(0, Math.min(v.log.length, (v.logSeq || 0) - p.seq))), txt = fresh.join(' | ');
+  if (v.phase === 'over' && p.phase !== 'over') { sfx(v.me < 0 || v.winner === v.me ? 'win' : 'lose', 150); return; }
+  if (v.phase !== 'play') return;
+  if (v.top && v.top.id !== p.top) sfx(cardSound(v.top, txt));
+  if (/« Dernière ! »/.test(txt)) sfx('call');
+  if (/Contre !/.test(txt)) sfx('catch');
+  if (/échange sa main|mains tournent/.test(txt)) sfx('swap', 150);
+  if (/ÉLIMINÉ/.test(txt)) sfx('dead', 250);
+  if (v.me >= 0 && v.handLen > p.hand + 0 && !(v.top && v.top.id !== p.top && v.handLen < p.hand)) sfx(v.handLen - p.hand >= 4 ? 'bigdraw' : 'draw', 120);
+  if (v.myTurn && !p.my) sfx('turn', 300);
+}
+const simView = () => ({ top: G.discard.length ? topCard() : null, log: G.log, logSeq: G.logSeq || 0, phase: G.phase, winner: G.winner, me: -1, round: G.round, myTurn: false, handLen: 0 });
+const sndHTML = () => `<button class="ghost sbtn snd" data-snd title="Son">${soundOn ? '🔊' : '🔇'}</button>`;
+function bindSnd() {
+  $app.querySelectorAll('[data-snd]').forEach(b => { b.textContent = soundOn ? '🔊' : '🔇'; b.onclick = () => {
+    soundOn = !soundOn; localStorage.setItem('dc-sound', soundOn ? '1' : '0');
+    if (soundOn) { audio(); sfx('pop'); }
+    bindSnd();
+  }; });
 }
 
 function rulesHTML() {
@@ -1000,6 +1090,7 @@ function showFx(f) {
   const to = +f.to, n = Math.max(0, Math.min(+f.n || 0, 99)), victim = playerName(to);
   if (!victim) return;
   const meIsVictim = !sim && state && state.me === to;
+  sfx('boom', f.k === 'hit' ? 550 : 0);
   // flash + tremblement
   const flash = document.createElement('div'); flash.className = 'flash' + (n >= 8 ? ' big' : ''); fx.appendChild(flash);
   setTimeout(() => flash.remove(), 900);
@@ -1039,14 +1130,14 @@ function showEmote(pi, e) {
   d.style.top = (r.top + Math.min(r.height, 60) / 2) + 'px';
   d.innerHTML = `<span class="e"></span><span class="n"></span>`;
   d.querySelector('.e').textContent = e; d.querySelector('.n').textContent = name;
-  fx.appendChild(d);
+  fx.appendChild(d); sfx('pop');
   setTimeout(() => d.remove(), 2600);
 }
 function renderLobby() {
   const s = state, h = isHost;
   $app.innerHTML = `<div class="center">
     <h1><span>Dernière !</span></h1>
-    <p class="sub">Partie <b>${esc(s.code)}</b></p>
+    <p class="sub">Partie <b>${esc(s.code)}</b> ${sndHTML()}</p>
     <div class="box"><h3>Invite tes amis avec ce lien</h3>
       <div class="link"><input id="lnk" readonly value="${esc(shareLink())}"><button id="copy">Copier</button></div>
       ${navigator.share ? '<div class="row" style="margin-top:8px"><button class="ghost" id="share">Partager…</button></div>' : ''}
@@ -1096,7 +1187,7 @@ function renderTable() {
 
   $app.innerHTML = `<div class="table">
     <div class="top"><span>Partie <b>${esc(s.code)}</b> · manche ${s.round}${opts.cut ? ' · <span class="tag">✂️ Coupe</span>' : ''}${opts.stack ? ' · <span class="tag">Cumul +2</span>' : ''}${opts.multi ? ' · <span class="tag">🃏 Multi</span>' : ''}${opts.trash ? ' · <span class="tag">🖕 Trash</span>' : ''}${opts.carnage ? ' · <span class="tag carn">💀 Carnage</span>' : ''}</span><span class="grow"></span>
-      <button class="ghost" id="inv" style="padding:.35em .8em;font-size:.8rem">Inviter</button></div>
+      ${sndHTML()}<button class="ghost" id="inv" style="padding:.35em .8em;font-size:.8rem">Inviter</button></div>
     <div class="opps">${others.map(i => {
       const p = s.players[i];
       return `<div data-p="${i}" class="opp ${s.cur === i && s.phase === 'play' ? 'turn' : ''} ${p.on ? '' : 'off'} ${p.out ? 'dead' : ''}">
@@ -1221,7 +1312,7 @@ function renderSim() {
       <button class="ghost sbtn tog" id="o-trash"></button>
       <button class="ghost sbtn tog" id="o-carnage"></button>
       <button class="ghost sbtn" id="restart">↺ Nouvelle</button>
-      <button class="ghost sbtn" id="quit">✕</button>
+      ${sndHTML()}<button class="ghost sbtn" id="quit">✕</button>
     </div><div id="simbody"></div></div>`;
     document.getElementById('pause').onclick = () => { simPaused = !simPaused; if (simPaused) { clearTimeout(autoTimer); clearTimeout(catchTimer); } else scheduleAuto(); renderSim(); };
     document.getElementById('speed').onchange = e => { simSpeed = +e.target.value; scheduleAuto(); };

@@ -24,6 +24,9 @@ Jeu de cartes de défausse multijoueur en ligne, à jouer entre amis en se parta
 
 - **✂️ Coupe** : si quelqu'un pose une carte et que tu as exactement la même (même couleur, même symbole),
   tu peux la poser tout de suite, même hors de ton tour. Le jeu repart après toi.
+- **🃏 Multi-cartes** : à ton tour, pose d'un coup toutes tes cartes de même symbole (ex. trois 4) :
+  touche la première, ajoute les autres, puis « Poser ». Plusieurs +2 s'additionnent, plusieurs ⊘ font
+  sauter plusieurs joueurs, deux ⇄ s'annulent.
 - **Cumul des +2** : face à un +2 / +4, renvoie un +2 / +4 et le total passe au joueur d'après ;
   celui qui ne peut pas pioche tout. Avec la Coupe, on peut aussi couper un +2 avec le même +2.
 

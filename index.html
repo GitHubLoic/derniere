@@ -531,12 +531,26 @@ function host() {
     c.on('close', () => onGuestClose(c));
     c.on('error', () => onGuestClose(c));
   });
-  peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+  peer.on('disconnected', () => { setTimeout(() => { if (peer === p0 && p0.disconnected && !p0.destroyed) { try { p0.reconnect(); } catch (e) {} } }, 1000); });
+  keepAwake();
   peer.on('error', e => {
     if (e.type === 'unavailable-id') { peer.destroy(); return host(); }
     if (screen !== 'game') { homeErr = 'Impossible de créer la partie (' + (e.type || e) + '). Vérifie ta connexion.'; screen = 'home'; render(); }
   });
 }
+/* L'hôte doit rester joignable : écran allumé, et reconnexion au serveur dès qu'il revient sur la page. */
+let wakeLock = null;
+function keepAwake() {
+  if (!isHost || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+  navigator.wakeLock.request('screen').then(l => { wakeLock = l; }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (isHost && !sim && peer && peer.disconnected && !peer.destroyed) { try { peer.reconnect(); } catch (e) {} }
+  keepAwake();
+});
+setInterval(() => { if (isHost && !sim && peer && peer.disconnected && !peer.destroyed) { try { peer.reconnect(); } catch (e) {} } }, 5000);
+
 function onGuestData(c, d) {
   if (!d || typeof d !== 'object') return;
   if (d.t === 'hello') {
@@ -546,11 +560,18 @@ function onGuestData(c, d) {
       if (p.conn && p.conn !== c) { try { p.conn.close(); } catch (e) {} }
       p.conn = c; log(`${p.name} est de retour.`);
     } else {
-      if (G.players.length >= MAX_PLAYERS) { c.send({ t: 'err', msg: 'La table est complète (8 joueurs max).' }); return; }
-      p = { name, token: String(d.token).slice(0, 64), conn: c, hand: [], score: 0, called: false, unsafe: false };
-      G.players.push(p);
-      if (G.phase !== 'lobby') { drawCards(p, 7); log(`${name} rejoint la partie en cours.`); }
-      else log(`${name} rejoint la table.`);
+      const bot = G.players.findIndex(q => q.bot);
+      if (G.players.length >= MAX_PLAYERS && bot < 0) { c.send({ t: 'err', msg: 'La table est complète (8 joueurs max).' }); return; }
+      if (G.players.length >= MAX_PLAYERS) {
+        p = G.players[bot];
+        log(`${name} prend la place de ${p.name} 🤖.`);
+        Object.assign(p, { name, bot: false, token: String(d.token).slice(0, 64), conn: c });
+      } else {
+        p = { name, token: String(d.token).slice(0, 64), conn: c, hand: [], score: 0, called: false, unsafe: false };
+        G.players.push(p);
+        if (G.phase !== 'lobby') { drawCards(p, 7); log(`${name} rejoint la partie en cours.`); }
+        else log(`${name} rejoint la table.`);
+      }
     }
     broadcast();
   } else if (d.t === 'act') {
@@ -570,27 +591,47 @@ function onGuestClose(c) {
   broadcast();
 }
 
+let connMsg = '';
 function join() {
-  isHost = false; code = ROOM; screen = 'connecting'; render();
+  isHost = false; code = ROOM; screen = 'connecting'; connMsg = ''; render();
   if (peer) { try { peer.destroy(); } catch (e) {} }
-  peer = new Peer(peerOptions());
-  let opened = false;
-  peer.on('open', () => {
-    conn = peer.connect(PREFIX + ROOM, { reliable: true });
-    conn.on('open', () => { opened = true; conn.send({ t: 'hello', token, name: myName }); });
-    conn.on('data', d => {
-      if (!d || typeof d !== 'object') return;
-      if (d.t === 'state') { state = d.s; screen = 'game'; render(); }
-      else if (d.t === 'err') { if (screen === 'game') toast(d.msg); else { homeErr = d.msg; screen = 'home'; render(); } }
-      else if (d.t === 'emote') { if (ALL_EMO.has(d.e)) showEmote(d.p, d.e); }
-      else if (d.t === 'kicked') { homeErr = "L'hôte t'a retiré de la table."; screen = 'home'; state = null; conn.close(); render(); }
+  const me = peer = new Peer(peerOptions());
+  const MAX_TRIES = 10;
+  let tries = 0, opened = false, retryTimer = null, attemptTimer = null;
+  const giveUp = msg => { clearTimeout(retryTimer); clearTimeout(attemptTimer); homeErr = msg; screen = 'home'; render(); try { me.destroy(); } catch (e) {} };
+  const retry = why => {
+    if (opened || peer !== me) return;
+    clearTimeout(retryTimer); clearTimeout(attemptTimer);
+    if (tries >= MAX_TRIES) return giveUp("Impossible de rejoindre la partie. Demande à l'hôte de revenir sur la page du jeu (et de la garder au premier plan), puis réessaie. " + why);
+    connMsg = `${why} Nouvelle tentative (${tries + 1}/${MAX_TRIES})…`; if (screen === 'connecting') render();
+    retryTimer = setTimeout(attempt, 3500);
+  };
+  function attempt() {
+    if (opened || peer !== me) return;
+    tries++;
+    if (me.disconnected) { try { me.reconnect(); } catch (e) {} }
+    const c = me.connect(PREFIX + ROOM, { reliable: true });
+    attemptTimer = setTimeout(() => { if (!opened) { try { c.close(); } catch (e) {} retry("La partie ne répond pas encore."); } }, 12000);
+    c.on('open', () => {
+      if (opened) return;
+      opened = true; conn = c; clearTimeout(attemptTimer); clearTimeout(retryTimer);
+      c.send({ t: 'hello', token, name: myName });
     });
-    conn.on('close', () => { if (screen === 'game' || opened) { screen = 'lost'; render(); } });
-    setTimeout(() => { if (!opened && screen === 'connecting') { homeErr = 'La partie ne répond pas. Le lien est-il bon ? L\'hôte a-t-il toujours la page ouverte ?'; screen = 'home'; render(); } }, 15000);
-  });
-  peer.on('error', e => {
-    if (e.type === 'peer-unavailable') { homeErr = 'Partie introuvable : l\'hôte a peut-être fermé la page.'; screen = 'home'; render(); }
-    else if (screen !== 'game') { homeErr = 'Erreur de connexion (' + (e.type || e) + ').'; screen = 'home'; render(); }
+    c.on('data', d => {
+      if (c !== conn || !d || typeof d !== 'object') return;
+      if (d.t === 'state') { state = d.s; screen = 'game'; render(); }
+      else if (d.t === 'err') { if (screen === 'game') toast(d.msg); else giveUp(d.msg); }
+      else if (d.t === 'emote') { if (ALL_EMO.has(d.e)) showEmote(d.p, d.e); }
+      else if (d.t === 'kicked') { state = null; giveUp("L'hôte t'a retiré de la table."); }
+    });
+    c.on('close', () => { if (c === conn && screen === 'game') { screen = 'lost'; render(); } });
+  }
+  me.on('open', attempt);
+  me.on('disconnected', () => { if (!opened) { try { me.reconnect(); } catch (e) {} } });
+  me.on('error', e => {
+    if (e.type === 'peer-unavailable') retry("L'hôte n'est pas joignable pour l'instant (page fermée ou en arrière-plan ?).");
+    else if (!opened && ['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) retry('Problème de réseau.');
+    else if (screen !== 'game' && !opened) giveUp('Erreur de connexion (' + (e.type || e) + ').');
   });
 }
 
@@ -610,7 +651,12 @@ const backHTML = (extra = '', attrs = '') => `<button class="card back ${extra}"
 
 function render() {
   if (screen === 'home') return renderHome();
-  if (screen === 'connecting') { $app.innerHTML = `<div class="center"><h1><span>Dernière !</span></h1><p class="sub">Connexion…</p></div>`; return; }
+  if (screen === 'connecting') {
+    $app.innerHTML = `<div class="center"><h1><span>Dernière !</span></h1><p class="sub">Connexion…</p>${connMsg ? `<p class="sub" style="font-size:.9rem"></p>` : ''}<button class="ghost" id="cancelc">Annuler</button></div>`;
+    if (connMsg) $app.querySelectorAll('.sub')[1].textContent = connMsg;
+    document.getElementById('cancelc').onclick = () => { if (peer) { try { peer.destroy(); } catch (e) {} peer = null; } screen = 'home'; homeErr = ''; render(); };
+    return;
+  }
   if (screen === 'lost') {
     $app.innerHTML = `<div class="center"><h1><span>Oups</span></h1><p class="sub">La connexion avec l'hôte est perdue.</p>
       <button class="primary" id="retry">Se reconnecter</button><button class="ghost" id="home">Accueil</button></div>`;
@@ -724,7 +770,7 @@ function renderLobby() {
     <div class="box"><h3>Smileys</h3>${emoPaletteHTML(true)}</div>
     ${h ? `<div class="row"><button class="ghost" id="bot" ${s.players.length >= MAX_PLAYERS ? 'disabled' : ''}>+ Ajouter un robot</button>
            <button class="primary" id="start" ${s.players.length < 2 ? 'disabled' : ''}>Lancer la partie</button></div>
-           <p class="sub" style="font-size:.85rem">Garde cette page ouverte : c'est ton appareil qui héberge la partie.</p>`
+           <p class="sub" style="font-size:.85rem">Garde cette page ouverte <b>et au premier plan</b> : c'est ton appareil qui héberge la partie. Si tu changes d'appli (pour envoyer le lien…), reviens vite ici : tant que tu n'y es pas, les nouveaux joueurs patientent.</p>`
         : `<p class="sub">En attente que l'hôte lance la partie…</p>`}
     ${rulesHTML()}
   </div>`;

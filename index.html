@@ -163,6 +163,7 @@
 <div id="toast"></div>
 <div id="fx"></div>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 "use strict";
 /* ======================================================================
@@ -198,7 +199,11 @@ const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.f
 const shareLink = () => location.href.split('#')[0] + '#' + code;
 
 function peerOptions() {
-  const o = { debug: 0 };
+  const o = { debug: 0, config: { iceServers: [
+    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }
+  ] } };
   if (qs.get('peerhost')) { o.host = qs.get('peerhost'); o.port = +(qs.get('peerport') || 9000); o.path = '/'; o.secure = qs.get('peersecure') === '1'; }
   return o;
 }
@@ -514,28 +519,79 @@ function botTurn(pi) {
 /* ============================== RÉSEAU ============================== */
 function newCode() { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += A[Math.floor(Math.random() * A.length)]; return s; }
 
+/* ---------- Relais (plan B) : quand la connexion directe WebRTC échoue (5G, réseaux d'entreprise…),
+   les messages passent par des serveurs MQTT publics, joints en WebSocket sécurisé. ---------- */
+const RELAY_URLS = qs.get('relayurl') ? [qs.get('relayurl')] : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
+const RELAY_BASE = 'derniere-carte/v1/';
+const relayOK = () => typeof mqtt !== 'undefined' && qs.get('relay') !== '0';
+function relayClients(onMsg, onConnect) {
+  if (!relayOK()) return [];
+  return RELAY_URLS.map(u => {
+    try {
+      const c = mqtt.connect(u, { clientId: 'dc_' + Math.random().toString(36).slice(2, 12), keepalive: 30, reconnectPeriod: 4000, connectTimeout: 8000, clean: true });
+      c.on('connect', () => onConnect(c));
+      c.on('message', (t, m) => { let d; try { d = JSON.parse(m.toString()); } catch (e) { return; } if (d && typeof d === 'object') onMsg(c, t, d); });
+      c.on('error', () => {});
+      return c;
+    } catch (e) { return null; }
+  }).filter(Boolean);
+}
+const endRelays = list => list.forEach(c => { try { c.end(true); } catch (e) {} });
+
+let hostRelays = [];
+const relayConns = new Map();
+function startHostRelay(onUp) {
+  endRelays(hostRelays); relayConns.clear();
+  const topicH = RELAY_BASE + code + '/h';
+  hostRelays = relayClients((client, topic, m) => {
+    if (topic !== topicH || typeof m.r !== 'string' || m.r.length > 40 || !m.d || typeof m.d !== 'object') return;
+    let c = relayConns.get(m.r);
+    if (!c) {
+      if (m.d.t !== 'hello') return;
+      c = {
+        relay: true, open: true, client, last: Date.now(),
+        send(d) { if (c.open) { try { c.client.publish(RELAY_BASE + code + '/g/' + m.r, JSON.stringify(d), { qos: 1 }); } catch (e) {} } },
+        close() { if (!c.open) return; c.send({ t: 'bye' }); c.open = false; relayConns.delete(m.r); onGuestClose(c); }
+      };
+      relayConns.set(m.r, c);
+    }
+    c.client = client; c.last = Date.now();
+    if (m.d.t === 'ping') return;
+    if (m.d.t === 'bye') { c.send = () => {}; c.close(); return; }
+    onGuestData(c, m.d);
+  }, client => client.subscribe(topicH, { qos: 1 }, () => onUp && onUp()));
+}
+setInterval(() => {
+  if (!isHost) return;
+  for (const c of [...relayConns.values()]) { if (Date.now() - c.last > 30000) c.close(); else c.send({ t: 'ping' }); }
+}, 8000);
+
 function host() {
   isHost = true; screen = 'connecting'; render();
   code = newCode();
-  peer = new Peer(PREFIX + code, peerOptions());
-  peer.on('open', () => {
+  let up = false;
+  const enterLobby = () => {
+    if (up) return; up = true;
     G.players = [{ name: myName, local: true, hand: [], score: 0, called: false, unsafe: false }];
     G.phase = 'lobby'; screen = 'game'; broadcast();
-  });
+  };
+  startHostRelay(enterLobby);
+  peer = typeof Peer !== 'undefined' ? new Peer(PREFIX + code, peerOptions()) : null;
   const p0 = peer;
   setTimeout(() => {
-    if (peer === p0 && screen === 'connecting') { try { peer.destroy(); } catch (e) {} homeErr = 'Le serveur de connexion ne répond pas. Réessaie dans un instant.'; screen = 'home'; render(); }
+    if (!up && screen === 'connecting') { try { p0 && p0.destroy(); } catch (e) {} endRelays(hostRelays); homeErr = 'Le serveur de connexion ne répond pas. Réessaie dans un instant.'; screen = 'home'; render(); }
   }, 15000);
-  peer.on('connection', c => {
+  keepAwake();
+  if (!p0) return;
+  p0.on('open', enterLobby);
+  p0.on('connection', c => {
     c.on('data', d => onGuestData(c, d));
     c.on('close', () => onGuestClose(c));
     c.on('error', () => onGuestClose(c));
   });
-  peer.on('disconnected', () => { setTimeout(() => { if (peer === p0 && p0.disconnected && !p0.destroyed) { try { p0.reconnect(); } catch (e) {} } }, 1000); });
-  keepAwake();
-  peer.on('error', e => {
-    if (e.type === 'unavailable-id') { peer.destroy(); return host(); }
-    if (screen !== 'game') { homeErr = 'Impossible de créer la partie (' + (e.type || e) + '). Vérifie ta connexion.'; screen = 'home'; render(); }
+  p0.on('disconnected', () => { setTimeout(() => { if (peer === p0 && p0.disconnected && !p0.destroyed) { try { p0.reconnect(); } catch (e) {} } }, 1000); });
+  p0.on('error', e => {
+    if (e.type === 'unavailable-id' && !up) { p0.destroy(); endRelays(hostRelays); return host(); }
   });
 }
 /* L'hôte doit rester joignable : écran allumé, et reconnexion au serveur dès qu'il revient sur la page. */
@@ -556,18 +612,24 @@ function onGuestData(c, d) {
   if (d.t === 'hello') {
     const name = String(d.name || 'Joueur').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Joueur';
     let p = G.players.find(q => q.token && q.token === d.token);
+    const ts = +d.ts || 0;
     if (p) {
-      if (p.conn && p.conn !== c) { try { p.conn.close(); } catch (e) {} }
-      p.conn = c; log(`${p.name} est de retour.`);
+      if (ts && p.helloTs && ts < p.helloTs) return;
+      p.helloTs = ts;
+      if (p.conn !== c) {
+        const old = p.conn; p.conn = c;
+        if (old) { try { old.close(); } catch (e) {} }
+        if (old || G.phase !== 'lobby') log(`${p.name} est de retour.`);
+      }
     } else {
       const bot = G.players.findIndex(q => q.bot);
       if (G.players.length >= MAX_PLAYERS && bot < 0) { c.send({ t: 'err', msg: 'La table est complète (8 joueurs max).' }); return; }
       if (G.players.length >= MAX_PLAYERS) {
         p = G.players[bot];
         log(`${name} prend la place de ${p.name} 🤖.`);
-        Object.assign(p, { name, bot: false, token: String(d.token).slice(0, 64), conn: c });
+        Object.assign(p, { name, bot: false, token: String(d.token).slice(0, 64), conn: c, helloTs: ts });
       } else {
-        p = { name, token: String(d.token).slice(0, 64), conn: c, hand: [], score: 0, called: false, unsafe: false };
+        p = { name, token: String(d.token).slice(0, 64), conn: c, hand: [], score: 0, called: false, unsafe: false, helloTs: ts };
         G.players.push(p);
         if (G.phase !== 'lobby') { drawCards(p, 7); log(`${name} rejoint la partie en cours.`); }
         else log(`${name} rejoint la table.`);
@@ -591,47 +653,109 @@ function onGuestClose(c) {
   broadcast();
 }
 
-let connMsg = '';
+let connMsg = '', guestRelays = [];
 function join() {
   isHost = false; code = ROOM; screen = 'connecting'; connMsg = ''; render();
   if (peer) { try { peer.destroy(); } catch (e) {} }
-  const me = peer = new Peer(peerOptions());
+  endRelays(guestRelays); guestRelays = [];
+  const me = peer = typeof Peer !== 'undefined' ? new Peer(peerOptions()) : null;
+  const session = {};
+  join.session = session;
+  const alive = () => join.session === session;
   const MAX_TRIES = 10;
-  let tries = 0, opened = false, retryTimer = null, attemptTimer = null;
-  const giveUp = msg => { clearTimeout(retryTimer); clearTimeout(attemptTimer); homeErr = msg; screen = 'home'; render(); try { me.destroy(); } catch (e) {} };
+  let tries = 0, opened = false, retryTimer = null, attemptTimer = null, relayTimer = null, relayStarted = false;
+  const hello = () => ({ t: 'hello', token, name: myName, ts: Date.now() });
+  const giveUp = msg => {
+    clearTimeout(retryTimer); clearTimeout(attemptTimer); clearTimeout(relayTimer);
+    join.session = null; homeErr = msg; screen = 'home'; render();
+    try { me && me.destroy(); } catch (e) {} endRelays(guestRelays);
+  };
+  const onData = (c, d) => {
+    if (!alive() || c !== conn || !d || typeof d !== 'object') return;
+    if (d.t === 'state') { state = d.s; screen = 'game'; render(); }
+    else if (d.t === 'err') { if (screen === 'game') toast(d.msg); else giveUp(d.msg); }
+    else if (d.t === 'emote') { if (ALL_EMO.has(d.e)) showEmote(d.p, d.e); }
+    else if (d.t === 'kicked') { state = null; giveUp("L'hôte t'a retiré de la table."); }
+  };
+  const lost = c => { if (alive() && c === conn && screen === 'game') { screen = 'lost'; render(); } };
+  const choose = c => {
+    if (opened) return false;
+    opened = true; conn = c;
+    clearTimeout(attemptTimer); clearTimeout(retryTimer); clearTimeout(relayTimer);
+    return true;
+  };
+
+  // --- plan B : relais ---
+  function startRelay() {
+    if (relayStarted || opened || !alive() || !relayOK()) return;
+    relayStarted = true;
+    const rid = 'r' + Math.random().toString(36).slice(2, 12);
+    const topicG = RELAY_BASE + ROOM + '/g/' + rid, topicH = RELAY_BASE + ROOM + '/h';
+    let best = null, helloTimer = null;
+    const rc = {
+      relay: true, open: true, last: Date.now(),
+      send(d) { const cl = best || guestRelays.find(x => x.connected); if (cl) { try { cl.publish(topicH, JSON.stringify({ r: rid, d }), { qos: 1 }); } catch (e) {} } },
+      close() { rc.send({ t: 'bye' }); rc.open = false; clearInterval(helloTimer); setTimeout(() => endRelays(guestRelays), 500); }
+    };
+    const sayHello = () => { const m = JSON.stringify({ r: rid, d: hello() }); guestRelays.forEach(cl => { if (cl.connected) { try { cl.publish(topicH, m, { qos: 1 }); } catch (e) {} } }); };
+    guestRelays = relayClients((client, topic, m) => {
+      if (topic !== topicG || !alive()) return;
+      rc.last = Date.now();
+      if (!opened) {
+        best = client; clearInterval(helloTimer);
+        choose(rc);
+        rc.send(hello());
+        if (me) { try { me.destroy(); } catch (e) {} }
+        rc.pinger = setInterval(() => {
+          if (!alive() || conn !== rc) return clearInterval(rc.pinger);
+          if (Date.now() - rc.last > 30000) { clearInterval(rc.pinger); lost(rc); } else rc.send({ t: 'ping' });
+        }, 8000);
+      }
+      if (conn !== rc) return;
+      if (m.t === 'ping') return;
+      if (m.t === 'bye') return lost(rc);
+      onData(rc, m);
+    }, client => client.subscribe(topicG, { qos: 1 }, () => sayHello()));
+    helloTimer = setInterval(() => { if (opened || !alive()) clearInterval(helloTimer); else sayHello(); }, 3000);
+  }
+
+  // --- connexion directe ---
   const retry = why => {
-    if (opened || peer !== me) return;
+    if (opened || !alive()) return;
     clearTimeout(retryTimer); clearTimeout(attemptTimer);
+    startRelay();
     if (tries >= MAX_TRIES) return giveUp("Impossible de rejoindre la partie. Demande à l'hôte de revenir sur la page du jeu (et de la garder au premier plan), puis réessaie. " + why);
     connMsg = `${why} Nouvelle tentative (${tries + 1}/${MAX_TRIES})…`; if (screen === 'connecting') render();
     retryTimer = setTimeout(attempt, 3500);
   };
   function attempt() {
-    if (opened || peer !== me) return;
+    if (opened || !alive() || !me) return;
     tries++;
     if (me.disconnected) { try { me.reconnect(); } catch (e) {} }
     const c = me.connect(PREFIX + ROOM, { reliable: true });
     attemptTimer = setTimeout(() => { if (!opened) { try { c.close(); } catch (e) {} retry("La partie ne répond pas encore."); } }, 12000);
     c.on('open', () => {
-      if (opened) return;
-      opened = true; conn = c; clearTimeout(attemptTimer); clearTimeout(retryTimer);
-      c.send({ t: 'hello', token, name: myName });
+      if (!choose(c)) { try { c.close(); } catch (e) {} return; }
+      c.send(hello());
+      endRelays(guestRelays);
     });
-    c.on('data', d => {
-      if (c !== conn || !d || typeof d !== 'object') return;
-      if (d.t === 'state') { state = d.s; screen = 'game'; render(); }
-      else if (d.t === 'err') { if (screen === 'game') toast(d.msg); else giveUp(d.msg); }
-      else if (d.t === 'emote') { if (ALL_EMO.has(d.e)) showEmote(d.p, d.e); }
-      else if (d.t === 'kicked') { state = null; giveUp("L'hôte t'a retiré de la table."); }
-    });
-    c.on('close', () => { if (c === conn && screen === 'game') { screen = 'lost'; render(); } });
+    c.on('data', d => onData(c, d));
+    c.on('close', () => lost(c));
+  }
+  // plan B au bout de 4 s sans connexion directe (ou tout de suite si WebRTC est indisponible)
+  relayTimer = setTimeout(startRelay, me ? 4000 : 0);
+  if (!me) {
+    // sans connexion directe, on attend le relais un moment
+    const tick = setInterval(() => { if (!alive() || opened) return clearInterval(tick); if (++tries > MAX_TRIES) { clearInterval(tick); giveUp("Impossible de rejoindre la partie. Demande à l'hôte de revenir sur la page du jeu, puis réessaie."); } else { connMsg = `Connexion par le relais… (${tries}/${MAX_TRIES})`; if (screen === 'connecting') render(); } }, 5000);
+    return;
   }
   me.on('open', attempt);
   me.on('disconnected', () => { if (!opened) { try { me.reconnect(); } catch (e) {} } });
   me.on('error', e => {
     if (e.type === 'peer-unavailable') retry("L'hôte n'est pas joignable pour l'instant (page fermée ou en arrière-plan ?).");
-    else if (!opened && ['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) retry('Problème de réseau.');
-    else if (screen !== 'game' && !opened) giveUp('Erreur de connexion (' + (e.type || e) + ').');
+    else if (!opened && ['network', 'server-error', 'socket-error', 'socket-closed', 'webrtc'].includes(e.type)) retry('Problème de réseau.');
+    else if (!opened && e.type === 'browser-incompatible') startRelay();
+    else if (screen !== 'game' && !opened) retry('Erreur de connexion (' + (e.type || e) + ').');
   });
 }
 
@@ -654,7 +778,7 @@ function render() {
   if (screen === 'connecting') {
     $app.innerHTML = `<div class="center"><h1><span>Dernière !</span></h1><p class="sub">Connexion…</p>${connMsg ? `<p class="sub" style="font-size:.9rem"></p>` : ''}<button class="ghost" id="cancelc">Annuler</button></div>`;
     if (connMsg) $app.querySelectorAll('.sub')[1].textContent = connMsg;
-    document.getElementById('cancelc').onclick = () => { if (peer) { try { peer.destroy(); } catch (e) {} peer = null; } screen = 'home'; homeErr = ''; render(); };
+    document.getElementById('cancelc').onclick = () => { join.session = null; if (peer) { try { peer.destroy(); } catch (e) {} peer = null; } endRelays(guestRelays); endRelays(hostRelays); screen = 'home'; homeErr = ''; render(); };
     return;
   }
   if (screen === 'lost') {
@@ -696,7 +820,7 @@ function renderHome() {
     myName = nameEl.value.replace(/\s+/g, ' ').trim().slice(0, 16);
     if (!myName) { nameEl.focus(); nameEl.style.borderColor = 'var(--r)'; return; }
     localStorage.setItem('dc-name', myName); homeErr = '';
-    if (typeof Peer === 'undefined') { homeErr = 'Le module réseau n\'a pas pu se charger (connexion internet ?).'; render(); return; }
+    if (typeof Peer === 'undefined' && typeof mqtt === 'undefined') { homeErr = 'Le module réseau n\'a pas pu se charger (connexion internet ?).'; render(); return; }
     fn();
   };
   document.getElementById('sim').onclick = startSim;

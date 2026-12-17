@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14122b">
+<title>Dernière ! — jeu de cartes entre amis</title>
+<style>
+  :root{
+    --r:#ff6b5b; --j:#f6c43c; --v:#2ec4a0; --b:#3a7bd5; --w:#2b2340;
+    --bg1:#1b1838; --bg2:#0d0c1d; --ink:#f4f1ff; --muted:#a39fc4; --panel:rgba(255,255,255,.06);
+    --cw:70px; --ch:104px;
+  }
+  @media (min-width:700px){ :root{ --cw:84px; --ch:124px; } }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:radial-gradient(ellipse at 50% 30%,var(--bg1),var(--bg2));color:var(--ink);
+    font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:12px;padding:.7em 1.1em;background:#3b3566;font-weight:600}
+  button:hover:not(:disabled){filter:brightness(1.15)}
+  button:disabled{opacity:.4;cursor:default}
+  button.primary{background:linear-gradient(135deg,#ff6b5b,#f6c43c);color:#1b1838}
+  button.ghost{background:var(--panel)}
+  input{font:inherit;color:var(--ink);background:#0f0e22;border:2px solid #3b3566;border-radius:12px;padding:.7em .9em;width:100%}
+  #app{min-height:100%;display:flex;flex-direction:column}
+  .center{margin:auto;max-width:460px;width:100%;padding:24px;display:flex;flex-direction:column;gap:14px;text-align:center}
+  h1{font-size:3rem;margin:.2em 0 0;letter-spacing:-.03em;line-height:1}
+  h1 span{background:linear-gradient(135deg,var(--r),var(--j),var(--v),var(--b));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{color:var(--muted);margin:0}
+  .box{background:var(--panel);border-radius:16px;padding:16px;text-align:left}
+  .box h3{margin:0 0 10px;font-size:1rem}
+  .link{display:flex;gap:8px}
+  .link input{font-size:.85rem}
+  .plist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+  .plist li{display:flex;align-items:center;gap:8px;background:rgba(0,0,0,.2);padding:8px 10px;border-radius:10px}
+  .plist li .grow{flex:1}
+  .tag{font-size:.75rem;color:var(--muted);background:rgba(255,255,255,.08);padding:2px 8px;border-radius:99px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+  .err{color:#ff8a80}
+  .rules{font-size:.9rem;color:var(--muted)}
+  .rules summary{cursor:pointer;color:var(--ink)}
+
+  /* table */
+  .table{flex:1;display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}
+  .top{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:.85rem;color:var(--muted)}
+  .top .grow{flex:1}
+  .opps{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:4px 10px}
+  .opp{background:var(--panel);border:2px solid transparent;border-radius:14px;padding:8px 10px;min-width:110px;text-align:center;position:relative;transition:.2s}
+  .opp.turn{border-color:var(--j);box-shadow:0 0 18px rgba(246,196,60,.35)}
+  .opp.off{opacity:.5}
+  .opp .nm{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px;margin:auto}
+  .opp .cnt{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:4px;font-size:.9rem}
+  .mini{width:16px;height:24px;border-radius:4px;background:repeating-linear-gradient(45deg,#3b3566 0 4px,#2b2550 4px 8px);border:1.5px solid #fff3}
+  .badge{display:inline-block;font-size:.7rem;font-weight:800;padding:2px 7px;border-radius:99px;background:var(--j);color:#1b1838;margin-top:4px}
+  .badge.red{background:var(--r);color:#fff}
+  .opp button{margin-top:6px;padding:.35em .7em;font-size:.8rem;background:var(--r)}
+  .mid{flex:1;display:flex;align-items:center;justify-content:center;gap:22px;padding:10px;position:relative}
+  .pile{position:relative}
+  .pile .lbl{position:absolute;bottom:-22px;left:0;right:0;text-align:center;font-size:.75rem;color:var(--muted)}
+  .info{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:110px}
+  .dot{width:42px;height:42px;border-radius:50%;border:3px solid #fff8;box-shadow:0 0 22px currentColor}
+  .dir{font-size:1.6rem;color:var(--muted)}
+  .turnmsg{font-weight:700;text-align:center;font-size:1rem}
+  .log{font-size:.8rem;color:var(--muted);text-align:center;padding:0 12px;min-height:3.6em}
+  .log div:last-child{color:var(--ink)}
+  .bar{display:flex;gap:8px;justify-content:center;padding:6px 10px;flex-wrap:wrap}
+  .bar .call{background:linear-gradient(135deg,var(--r),#ff9a5b);font-size:1.05rem}
+  .hand{display:flex;justify-content:center;flex-wrap:wrap;padding:8px 10px 16px;gap:0;row-gap:8px}
+  .hand .card{margin:0 -8px}
+  .hand.many .card{margin:0 -16px}
+  .me{text-align:center;font-size:.85rem;color:var(--muted)}
+  .me.turn{color:var(--j);font-weight:700}
+
+  /* cartes */
+  .card{width:var(--cw);height:var(--ch);border-radius:12px;position:relative;flex:none;padding:0;
+    border:3px solid #fff;box-shadow:0 4px 10px rgba(0,0,0,.45);overflow:hidden;transition:transform .15s, opacity .15s, filter .15s;
+    background:var(--cc);display:block}
+  .card::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(-45deg,rgba(255,255,255,.13) 0 6px,transparent 6px 14px)}
+  .card .face{position:absolute;inset:16% 12%;background:#fff;border-radius:40% 8px 40% 8px;display:flex;align-items:center;justify-content:center;
+    font-weight:900;color:var(--cc);font-size:calc(var(--cw)*.46);letter-spacing:-.04em;line-height:1}
+  .card .k{position:absolute;font-weight:900;color:#fff;font-size:calc(var(--cw)*.2);line-height:1;text-shadow:0 1px 0 rgba(0,0,0,.3)}
+  .card .k.a{top:5px;left:6px}.card .k.b{bottom:5px;right:6px;transform:rotate(180deg)}
+  .card.c-r{--cc:var(--r)}.card.c-j{--cc:var(--j)}.card.c-v{--cc:var(--v)}.card.c-b{--cc:var(--b)}
+  .card.c-w{--cc:var(--w)}
+  .card.c-w .face{background:conic-gradient(var(--r) 0 25%,var(--j) 0 50%,var(--v) 0 75%,var(--b) 0);color:#fff;text-shadow:0 2px 4px rgba(0,0,0,.6)}
+  .card.back{background:#2b2550;--cc:#2b2550}
+  .card.back::before{background:repeating-linear-gradient(45deg,#3b3566 0 8px,#2b2550 8px 16px)}
+  .card.back .face{background:none;inset:0;color:#fff;font-size:calc(var(--cw)*.17);font-weight:900;text-align:center;
+    background:radial-gradient(circle,rgba(0,0,0,.35) 0 40%,transparent 41%)}
+  .hand .card.ok{transform:translateY(-12px);cursor:pointer}
+  .hand .card.ok:hover{transform:translateY(-22px)}
+  .hand .card.no{filter:brightness(.55) saturate(.6)}
+  .hand .card.drawn{outline:3px solid var(--j);outline-offset:2px}
+  .pile .card.click{cursor:pointer;animation:pulse 1.2s infinite}
+  @keyframes pulse{50%{box-shadow:0 0 0 6px rgba(246,196,60,.5),0 4px 10px rgba(0,0,0,.45)}}
+
+  .modal{position:fixed;inset:0;background:rgba(5,4,15,.75);display:flex;align-items:center;justify-content:center;z-index:10;padding:20px}
+  .modal .in{background:#1f1c40;border-radius:20px;padding:22px;max-width:420px;width:100%;text-align:center;display:flex;flex-direction:column;gap:14px}
+  .colors{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .colors button{height:70px;font-size:1.1rem;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.5)}
+  .scores{list-style:none;padding:0;margin:0;text-align:left}
+  .scores li{display:flex;justify-content:space-between;padding:6px 8px;border-radius:8px}
+  .scores li:nth-child(odd){background:rgba(255,255,255,.05)}
+  #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#ff6b5b;color:#fff;padding:10px 16px;border-radius:12px;font-weight:600;
+    opacity:0;pointer-events:none;transition:opacity .25s;z-index:20;max-width:90vw;text-align:center}
+  #toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast"></div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+"use strict";
+/* ======================================================================
+   Dernière ! — jeu de cartes de défausse multijoueur, pair-à-pair.
+   L'hôte (celui qui crée la partie) fait tourner les règles ; les autres
+   joueurs se connectent à lui par WebRTC (PeerJS) grâce au lien partagé.
+   ====================================================================== */
+
+const PREFIX = 'derniere-carte-v1-';
+const COLORS = ['r', 'j', 'v', 'b'];
+const COLOR_NAME = { r: 'Corail', j: 'Soleil', v: 'Menthe', b: 'Océan', w: 'Joker' };
+const GLYPH = { skip: '⊘', rev: '⇄', '+2': '+2', wild: '★', '+4': '+4' };
+const BOT_NAMES = ['Robotine', 'Bip-Bop', 'Algo', 'Gégé.exe', 'Calculette', 'Tournevis'];
+const MAX_PLAYERS = 8;
+
+const $app = document.getElementById('app');
+const qs = new URLSearchParams(location.search);
+const ROOM = (location.hash || '').replace('#', '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+
+let myName = localStorage.getItem('dc-name') || '';
+let token = sessionStorage.getItem('dc-token');
+if (!token) { token = Math.random().toString(36).slice(2) + Date.now().toString(36); sessionStorage.setItem('dc-token', token); }
+
+let isHost = false, peer = null, conn = null, state = null, screen = 'home', homeErr = '', code = '';
+let pendingWild = null;
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const shareLink = () => location.href.split('#')[0] + '#' + code;
+
+function peerOptions() {
+  const o = { debug: 0 };
+  if (qs.get('peerhost')) { o.host = qs.get('peerhost'); o.port = +(qs.get('peerport') || 9000); o.path = '/'; o.secure = qs.get('peersecure') === '1'; }
+  return o;
+}
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+/* ============================ MOTEUR (hôte) ============================ */
+const G = { players: [], deck: [], discard: [], color: 'r', cur: 0, dir: 1, phase: 'lobby', drawn: null, winner: null, log: [], round: 0, lastPts: 0 };
+
+function makeDeck() {
+  let id = 0; const d = [];
+  const add = (c, v) => d.push({ id: id++, c, v });
+  for (const c of COLORS) {
+    add(c, '0');
+    for (let n = 1; n <= 9; n++) { add(c, String(n)); add(c, String(n)); }
+    for (const v of ['skip', 'rev', '+2']) { add(c, v); add(c, v); }
+  }
+  for (let i = 0; i < 4; i++) { add('w', 'wild'); add('w', '+4'); }
+  return d;
+}
+const topCard = () => G.discard[G.discard.length - 1];
+const isPlayable = c => c.c === 'w' || c.c === G.color || c.v === topCard().v;
+const nextIdx = (from, steps = 1) => { const n = G.players.length; return (((from + G.dir * steps) % n) + n) % n; };
+const cardLabel = c => c.c === 'w' ? (c.v === '+4' ? 'un Joker +4' : 'un Joker') : `${GLYPH[c.v] || c.v} ${COLOR_NAME[c.c]}`;
+const points = c => /^\d$/.test(c.v) ? +c.v : c.c === 'w' ? 50 : 20;
+
+function log(m) { G.log.push(m); if (G.log.length > 4) G.log.shift(); }
+
+function refill() {
+  if (G.discard.length <= 1) return;
+  const top = G.discard.pop();
+  G.deck = shuffle(G.discard.map(c => c));
+  G.discard = [top];
+  log('La défausse est remélangée dans la pioche.');
+}
+function drawCards(p, n) {
+  for (let i = 0; i < n; i++) {
+    if (!G.deck.length) refill();
+    if (!G.deck.length) break;
+    p.hand.push(G.deck.pop());
+  }
+  if (p.hand.length > 1) { p.called = false; p.unsafe = false; }
+}
+
+function startRound() {
+  G.deck = shuffle(makeDeck()); G.discard = [];
+  for (const p of G.players) { p.hand = []; p.called = false; p.unsafe = false; }
+  for (let i = 0; i < 7; i++) for (const p of G.players) p.hand.push(G.deck.pop());
+  let c;
+  while (true) { c = G.deck.pop(); if (/^\d$/.test(c.v)) break; G.deck.unshift(c); }
+  G.discard.push(c); G.color = c.c;
+  G.dir = 1; G.cur = G.round % G.players.length; G.drawn = null; G.winner = null; G.phase = 'play';
+  G.round++; G.log = [];
+  log(`Manche ${G.round} ! ${G.players[G.cur].name} commence.`);
+}
+
+function endRound(wi) {
+  let pts = 0;
+  G.players.forEach((q, i) => { if (i !== wi) pts += q.hand.reduce((s, c) => s + points(c), 0); });
+  G.players[wi].score += pts; G.lastPts = pts;
+  G.phase = 'over'; G.winner = wi; G.drawn = null;
+  log(`${G.players[wi].name} remporte la manche (+${pts} pts) !`);
+}
+
+/* Toutes les actions passent par ici. Renvoie un message d'erreur ou rien. */
+function act(pi, a) {
+  const p = G.players[pi];
+  if (!p || !a || typeof a !== 'object') return 'Action inconnue';
+  const r = actInner(pi, p, a);
+  if (typeof r === 'string') return r;
+  broadcast();
+}
+
+function actInner(pi, p, a) {
+  const n = G.players.length;
+  switch (a.type) {
+    case 'start': {
+      if (pi !== 0) return "Seul l'hôte peut lancer la partie";
+      if (G.phase === 'play') return;
+      if (n < 2) return 'Il faut au moins 2 joueurs (ajoute un robot !)';
+      startRound(); return;
+    }
+    case 'addbot': {
+      if (pi !== 0 || G.phase !== 'lobby') return;
+      if (n >= MAX_PLAYERS) return 'Table complète';
+      const used = new Set(G.players.map(q => q.name));
+      const name = BOT_NAMES.find(b => !used.has(b)) || 'Robot ' + n;
+      G.players.push({ name, bot: true, hand: [], score: 0, called: false, unsafe: false });
+      return;
+    }
+    case 'kick': {
+      if (pi !== 0 || G.phase !== 'lobby') return;
+      const t = G.players[a.target];
+      if (!t || a.target === 0) return;
+      if (t.conn) { try { t.conn.send({ t: 'kicked' }); } catch (e) {} }
+      G.players.splice(a.target, 1); return;
+    }
+    case 'call': {
+      if (G.phase !== 'play' || p.hand.length > 2 || p.called) return;
+      p.called = true; p.unsafe = false;
+      log(`${p.name} : « Dernière ! »`); return;
+    }
+    case 'catch': {
+      const t = G.players[a.target];
+      if (G.phase !== 'play' || !t || a.target === pi) return;
+      if (!t.unsafe || t.hand.length !== 1) return 'Trop tard !';
+      drawCards(t, 2);
+      log(`Contre ! ${p.name} a attrapé ${t.name}, qui pioche 2 cartes.`); return;
+    }
+    case 'play': {
+      if (G.phase !== 'play') return;
+      if (G.cur !== pi) return "Ce n'est pas ton tour";
+      const k = p.hand.findIndex(c => c.id === a.id);
+      if (k < 0) return 'Carte introuvable';
+      const card = p.hand[k];
+      if (G.drawn !== null && card.id !== G.drawn) return 'Tu ne peux jouer que la carte piochée (ou passer)';
+      if (!isPlayable(card)) return 'Cette carte ne peut pas être posée';
+      if (card.c === 'w' && !COLORS.includes(a.color)) return 'Choisis une couleur';
+      G.players.forEach((q, i) => { if (i !== pi) q.unsafe = false; });
+      p.hand.splice(k, 1); G.discard.push(card); G.drawn = null;
+      G.color = card.c === 'w' ? a.color : card.c;
+      log(`${p.name} pose ${cardLabel(card)}${card.c === 'w' ? ' → ' + COLOR_NAME[G.color] : ''}.`);
+      if (p.hand.length === 1 && !p.called) p.unsafe = true;
+      const victim = G.players[nextIdx(pi)];
+      switch (card.v) {
+        case 'skip': log(`${victim.name} passe son tour.`); G.cur = nextIdx(pi, 2); break;
+        case 'rev': G.dir *= -1; G.cur = n === 2 ? pi : nextIdx(pi); log('Changement de sens !'); break;
+        case '+2': drawCards(victim, 2); log(`${victim.name} pioche 2 et passe.`); G.cur = nextIdx(pi, 2); break;
+        case '+4': drawCards(victim, 4); log(`${victim.name} pioche 4 et passe.`); G.cur = nextIdx(pi, 2); break;
+        default: G.cur = nextIdx(pi);
+      }
+      if (p.hand.length === 0) endRound(pi);
+      return;
+    }
+    case 'draw': {
+      if (G.phase !== 'play') return;
+      if (G.cur !== pi) return "Ce n'est pas ton tour";
+      if (G.drawn !== null) return 'Tu as déjà pioché : joue la carte ou passe';
+      G.players.forEach((q, i) => { if (i !== pi) q.unsafe = false; });
+      const before = p.hand.length;
+      drawCards(p, 1);
+      const c = p.hand.length > before ? p.hand[p.hand.length - 1] : null;
+      if (c && isPlayable(c)) { G.drawn = c.id; log(`${p.name} pioche… et peut jouer.`); }
+      else { log(`${p.name} pioche et passe.`); G.cur = nextIdx(pi); }
+      return;
+    }
+    case 'pass': {
+      if (G.phase !== 'play' || G.cur !== pi || G.drawn === null) return;
+      G.drawn = null; G.cur = nextIdx(pi); log(`${p.name} passe.`); return;
+    }
+  }
+  return 'Action inconnue';
+}
+
+function viewFor(pi) {
+  return {
+    me: pi, phase: G.phase, round: G.round, code,
+    players: G.players.map(q => ({ name: q.name, count: q.hand.length, bot: !!q.bot, on: !!(q.bot || q.local || (q.conn && q.conn.open)), called: q.called, unsafe: q.unsafe, score: q.score })),
+    hand: (G.players[pi].hand || []).slice().sort(sortCards),
+    top: G.discard.length ? topCard() : null, color: G.color, cur: G.cur, dir: G.dir, deck: G.deck.length,
+    drawn: G.cur === pi ? G.drawn : null, log: G.log.slice(), winner: G.winner, lastPts: G.lastPts
+  };
+}
+const ORDER = 'rjvbw';
+function sortCards(a, b) { return ORDER.indexOf(a.c) - ORDER.indexOf(b.c) || String(a.v).localeCompare(String(b.v), 'fr', { numeric: true }); }
+
+function broadcast() {
+  G.players.forEach((p, i) => {
+    if (p.conn && p.conn.open) { try { p.conn.send({ t: 'state', s: viewFor(i) }); } catch (e) {} }
+  });
+  state = viewFor(0); render();
+  scheduleAuto();
+}
+
+/* ------------------- robots (et joueurs déconnectés) ------------------- */
+let autoTimer = null, catchTimer = null;
+function scheduleAuto() {
+  clearTimeout(autoTimer); clearTimeout(catchTimer);
+  if (G.phase !== 'play') return;
+  const p = G.players[G.cur];
+  const away = !p.bot && !p.local && !(p.conn && p.conn.open);
+  if (p.bot || away) {
+    const who = G.cur, stamp = G.log.length + ':' + G.discard.length + ':' + G.drawn;
+    autoTimer = setTimeout(() => {
+      if (G.phase === 'play' && G.cur === who && stamp === G.log.length + ':' + G.discard.length + ':' + G.drawn) botTurn(who);
+    }, p.bot ? 900 + Math.random() * 700 : 10000);
+  }
+  const target = G.players.findIndex(q => q.unsafe && q.hand.length === 1);
+  const bots = G.players.map((q, i) => q.bot ? i : -1).filter(i => i >= 0 && i !== target);
+  if (target >= 0 && bots.length && Math.random() < 0.6) {
+    catchTimer = setTimeout(() => {
+      const t = G.players[target];
+      if (G.phase === 'play' && t && t.unsafe && t.hand.length === 1) act(bots[Math.floor(Math.random() * bots.length)], { type: 'catch', target });
+    }, 2200 + Math.random() * 2000);
+  }
+}
+function bestColor(hand, except) {
+  const cnt = { r: 0, j: 0, v: 0, b: 0 };
+  hand.forEach(c => { if (c.id !== except && c.c !== 'w') cnt[c.c]++; });
+  const best = COLORS.slice().sort((a, b) => cnt[b] - cnt[a])[0];
+  return cnt[best] ? best : COLORS[Math.floor(Math.random() * 4)];
+}
+function botTurn(pi) {
+  const p = G.players[pi];
+  let choice = null;
+  if (G.drawn !== null) {
+    choice = p.hand.find(c => c.id === G.drawn);
+    if (!choice) return act(pi, { type: 'pass' });
+  } else {
+    const ok = p.hand.filter(isPlayable);
+    if (!ok.length) return act(pi, { type: 'draw' });
+    const nextFew = G.players[nextIdx(pi)].hand.length <= 2;
+    ok.sort((a, b) => score(b) - score(a));
+    function score(c) { let s = c.c === 'w' ? -10 : 0; if (nextFew && /skip|\+2|\+4/.test(c.v)) s += 30; if (c.c === G.color) s += 2; return s + Math.random(); }
+    choice = ok[0];
+  }
+  if (p.hand.length === 2 && (p.bot ? Math.random() < 0.8 : true)) actInner(pi, p, { type: 'call' });
+  act(pi, { type: 'play', id: choice.id, color: bestColor(p.hand, choice.id) });
+}
+
+/* ============================== RÉSEAU ============================== */
+function newCode() { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += A[Math.floor(Math.random() * A.length)]; return s; }
+
+function host() {
+  isHost = true; screen = 'connecting'; render();
+  code = newCode();
+  peer = new Peer(PREFIX + code, peerOptions());
+  peer.on('open', () => {
+    G.players = [{ name: myName, local: true, hand: [], score: 0, called: false, unsafe: false }];
+    G.phase = 'lobby'; screen = 'game'; broadcast();
+  });
+  const p0 = peer;
+  setTimeout(() => {
+    if (peer === p0 && screen === 'connecting') { try { peer.destroy(); } catch (e) {} homeErr = 'Le serveur de connexion ne répond pas. Réessaie dans un instant.'; screen = 'home'; render(); }
+  }, 15000);
+  peer.on('connection', c => {
+    c.on('data', d => onGuestData(c, d));
+    c.on('close', () => onGuestClose(c));
+    c.on('error', () => onGuestClose(c));
+  });
+  peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id') { peer.destroy(); return host(); }
+    if (screen !== 'game') { homeErr = 'Impossible de créer la partie (' + (e.type || e) + '). Vérifie ta connexion.'; screen = 'home'; render(); }
+  });
+}
+function onGuestData(c, d) {
+  if (!d || typeof d !== 'object') return;
+  if (d.t === 'hello') {
+    const name = String(d.name || 'Joueur').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Joueur';
+    let p = G.players.find(q => q.token && q.token === d.token);
+    if (p) {
+      if (p.conn && p.conn !== c) { try { p.conn.close(); } catch (e) {} }
+      p.conn = c; log(`${p.name} est de retour.`);
+    } else {
+      if (G.players.length >= MAX_PLAYERS) { c.send({ t: 'err', msg: 'La table est complète (8 joueurs max).' }); return; }
+      p = { name, token: String(d.token).slice(0, 64), conn: c, hand: [], score: 0, called: false, unsafe: false };
+      G.players.push(p);
+      if (G.phase !== 'lobby') { drawCards(p, 7); log(`${name} rejoint la partie en cours.`); }
+      else log(`${name} rejoint la table.`);
+    }
+    broadcast();
+  } else if (d.t === 'act') {
+    const pi = G.players.findIndex(q => q.conn === c);
+    if (pi < 0) return;
+    const r = act(pi, d.a);
+    if (typeof r === 'string') c.send({ t: 'err', msg: r });
+  }
+}
+function onGuestClose(c) {
+  const pi = G.players.findIndex(q => q.conn === c);
+  if (pi < 0) return;
+  const p = G.players[pi];
+  p.conn = null;
+  if (G.phase === 'lobby') G.players.splice(pi, 1);
+  else log(`${p.name} s'est déconnecté (il jouera en automatique).`);
+  broadcast();
+}
+
+function join() {
+  isHost = false; code = ROOM; screen = 'connecting'; render();
+  if (peer) { try { peer.destroy(); } catch (e) {} }
+  peer = new Peer(peerOptions());
+  let opened = false;
+  peer.on('open', () => {
+    conn = peer.connect(PREFIX + ROOM, { reliable: true });
+    conn.on('open', () => { opened = true; conn.send({ t: 'hello', token, name: myName }); });
+    conn.on('data', d => {
+      if (!d || typeof d !== 'object') return;
+      if (d.t === 'state') { state = d.s; screen = 'game'; render(); }
+      else if (d.t === 'err') { if (screen === 'game') toast(d.msg); else { homeErr = d.msg; screen = 'home'; render(); } }
+      else if (d.t === 'kicked') { homeErr = "L'hôte t'a retiré de la table."; screen = 'home'; state = null; conn.close(); render(); }
+    });
+    conn.on('close', () => { if (screen === 'game' || opened) { screen = 'lost'; render(); } });
+    setTimeout(() => { if (!opened && screen === 'connecting') { homeErr = 'La partie ne répond pas. Le lien est-il bon ? L\'hôte a-t-il toujours la page ouverte ?'; screen = 'home'; render(); } }, 15000);
+  });
+  peer.on('error', e => {
+    if (e.type === 'peer-unavailable') { homeErr = 'Partie introuvable : l\'hôte a peut-être fermé la page.'; screen = 'home'; render(); }
+    else if (screen !== 'game') { homeErr = 'Erreur de connexion (' + (e.type || e) + ').'; screen = 'home'; render(); }
+  });
+}
+
+function send(a) {
+  if (isHost) { const r = act(0, a); if (typeof r === 'string') toast(r); }
+  else if (conn && conn.open) conn.send({ t: 'act', a });
+  else toast('Connexion perdue');
+}
+
+/* ============================== AFFICHAGE ============================== */
+function cardHTML(c, extra = '', attrs = '') {
+  const g = GLYPH[c.v] || c.v;
+  const corner = c.v === 'wild' ? '★' : g;
+  return `<button class="card c-${c.c} ${extra}" ${attrs} aria-label="${esc(cardLabel(c))}"><span class="k a">${corner}</span><span class="face">${g}</span><span class="k b">${corner}</span></button>`;
+}
+const backHTML = (extra = '', attrs = '') => `<button class="card back ${extra}" ${attrs} aria-label="Pioche"><span class="face">DER<br>NIÈRE</span></button>`;
+
+function render() {
+  if (screen === 'home') return renderHome();
+  if (screen === 'connecting') { $app.innerHTML = `<div class="center"><h1><span>Dernière !</span></h1><p class="sub">Connexion…</p></div>`; return; }
+  if (screen === 'lost') {
+    $app.innerHTML = `<div class="center"><h1><span>Oups</span></h1><p class="sub">La connexion avec l'hôte est perdue.</p>
+      <button class="primary" id="retry">Se reconnecter</button><button class="ghost" id="home">Accueil</button></div>`;
+    document.getElementById('retry').onclick = join;
+    document.getElementById('home').onclick = () => { location.hash = ''; location.reload(); };
+    return;
+  }
+  if (!state) return;
+  if (state.phase === 'lobby') return renderLobby();
+  renderTable();
+}
+
+function rulesHTML() {
+  return `<details class="rules box"><summary>Règles</summary>
+  <p>Chaque joueur reçoit 7 cartes. À ton tour, pose une carte de la <b>même couleur</b> ou du <b>même symbole</b> que la carte du dessus. Sinon, pioche une carte : si elle est jouable tu peux la poser, sinon ton tour passe.</p>
+  <p><b>⊘</b> le suivant passe son tour · <b>⇄</b> changement de sens · <b>+2</b> le suivant pioche 2 et passe · <b>★ Joker</b> tu choisis la couleur · <b>+4</b> Joker, le suivant pioche 4 et passe.</p>
+  <p>Quand il ne te reste qu'une carte, appuie sur <b>« Dernière ! »</b> (dès que tu en as 2 en main, avant de jouer). Si tu oublies, les autres peuvent crier <b>« Contre ! »</b> avant que le joueur suivant ne joue : tu pioches 2 cartes.</p>
+  <p>Le premier à vider sa main gagne la manche et marque les points des cartes restantes des autres (chiffres = valeur, actions = 20, jokers = 50).</p></details>`;
+}
+
+function renderHome() {
+  $app.innerHTML = `<div class="center">
+    <h1><span>Dernière !</span></h1>
+    <p class="sub">Le jeu de cartes où il ne faut pas oublier de crier.</p>
+    ${ROOM ? `<div class="box" style="text-align:center">Tu es invité à la partie <b>${esc(ROOM)}</b></div>` : ''}
+    <input id="name" maxlength="16" placeholder="Ton prénom" value="${esc(myName)}" autocomplete="nickname">
+    ${ROOM ? `<button class="primary" id="join">Rejoindre la partie</button><button class="ghost" id="host">Créer ma propre partie</button>`
+           : `<button class="primary" id="host">Créer une partie</button>`}
+    ${homeErr ? `<p class="err">${esc(homeErr)}</p>` : ''}
+    ${rulesHTML()}
+  </div>`;
+  const nameEl = document.getElementById('name');
+  const go = fn => () => {
+    myName = nameEl.value.replace(/\s+/g, ' ').trim().slice(0, 16);
+    if (!myName) { nameEl.focus(); nameEl.style.borderColor = 'var(--r)'; return; }
+    localStorage.setItem('dc-name', myName); homeErr = '';
+    if (typeof Peer === 'undefined') { homeErr = 'Le module réseau n\'a pas pu se charger (connexion internet ?).'; render(); return; }
+    fn();
+  };
+  document.getElementById('host').onclick = go(() => { if (ROOM) history.replaceState(null, '', location.href.split('#')[0]); host(); });
+  if (ROOM) document.getElementById('join').onclick = go(join);
+  nameEl.onkeydown = e => { if (e.key === 'Enter') document.getElementById(ROOM ? 'join' : 'host').click(); };
+  if (!myName) nameEl.focus();
+}
+
+function renderLobby() {
+  const s = state, h = isHost;
+  $app.innerHTML = `<div class="center">
+    <h1><span>Dernière !</span></h1>
+    <p class="sub">Partie <b>${esc(s.code)}</b></p>
+    <div class="box"><h3>Invite tes amis avec ce lien</h3>
+      <div class="link"><input id="lnk" readonly value="${esc(shareLink())}"><button id="copy">Copier</button></div>
+      ${navigator.share ? '<div class="row" style="margin-top:8px"><button class="ghost" id="share">Partager…</button></div>' : ''}
+    </div>
+    <div class="box"><h3>Joueurs (${s.players.length}/${MAX_PLAYERS})</h3><ul class="plist">
+      ${s.players.map((p, i) => `<li><span class="grow">${esc(p.name)}${i === s.me ? ' <span class="tag">toi</span>' : ''}</span>
+        ${i === 0 ? '<span class="tag">hôte</span>' : ''}${p.bot ? '<span class="tag">robot</span>' : ''}
+        ${h && i > 0 ? `<button class="ghost" data-kick="${i}" style="padding:.3em .7em">✕</button>` : ''}</li>`).join('')}
+    </ul></div>
+    ${h ? `<div class="row"><button class="ghost" id="bot" ${s.players.length >= MAX_PLAYERS ? 'disabled' : ''}>+ Ajouter un robot</button>
+           <button class="primary" id="start" ${s.players.length < 2 ? 'disabled' : ''}>Lancer la partie</button></div>
+           <p class="sub" style="font-size:.85rem">Garde cette page ouverte : c'est ton appareil qui héberge la partie.</p>`
+        : `<p class="sub">En attente que l'hôte lance la partie…</p>`}
+    ${rulesHTML()}
+  </div>`;
+  const lnk = document.getElementById('lnk');
+  document.getElementById('copy').onclick = () => {
+    (navigator.clipboard ? navigator.clipboard.writeText(lnk.value) : Promise.reject()).then(() => toast('Lien copié !'), () => { lnk.select(); document.execCommand('copy'); toast('Lien copié !'); });
+  };
+  const sh = document.getElementById('share');
+  if (sh) sh.onclick = () => navigator.share({ title: 'Dernière !', text: 'Viens jouer aux cartes avec moi !', url: lnk.value }).catch(() => {});
+  if (h) {
+    document.getElementById('bot').onclick = () => send({ type: 'addbot' });
+    document.getElementById('start').onclick = () => send({ type: 'start' });
+    $app.querySelectorAll('[data-kick]').forEach(b => b.onclick = () => send({ type: 'kick', target: +b.dataset.kick }));
+  }
+}
+
+function renderTable() {
+  const s = state, me = s.players[s.me], myTurn = s.phase === 'play' && s.cur === s.me;
+  const COLORV = { r: 'var(--r)', j: 'var(--j)', v: 'var(--v)', b: 'var(--b)' };
+  const playable = c => c.c === 'w' || c.c === s.color || (s.top && c.v === s.top.v);
+  const curName = s.players[s.cur] ? s.players[s.cur].name : '';
+  const others = [];
+  for (let k = 1; k < s.players.length; k++) others.push((s.me + k) % s.players.length);
+  const canCall = s.phase === 'play' && s.hand.length <= 2 && s.hand.length > 0 && !me.called;
+
+  $app.innerHTML = `<div class="table">
+    <div class="top"><span>Partie <b>${esc(s.code)}</b> · manche ${s.round}</span><span class="grow"></span>
+      <button class="ghost" id="inv" style="padding:.35em .8em;font-size:.8rem">Inviter</button></div>
+    <div class="opps">${others.map(i => {
+      const p = s.players[i];
+      return `<div class="opp ${s.cur === i && s.phase === 'play' ? 'turn' : ''} ${p.on ? '' : 'off'}">
+        <div class="nm">${esc(p.name)}${p.bot ? ' 🤖' : ''}</div>
+        <div class="cnt"><span class="mini"></span>× ${p.count}</div>
+        ${p.called && p.count <= 2 ? '<span class="badge">Dernière !</span>' : ''}
+        ${!p.on ? '<span class="badge red">déconnecté</span>' : ''}
+        ${p.unsafe && p.count === 1 && s.phase === 'play' ? `<div><button data-catch="${i}">Contre !</button></div>` : ''}
+      </div>`;
+    }).join('')}</div>
+    <div class="mid">
+      <div class="pile">${backHTML(myTurn && s.drawn === null ? 'click' : '', 'id="deck"')}<div class="lbl">Pioche (${s.deck})</div></div>
+      <div class="pile">${s.top ? cardHTML(s.top, '', 'tabindex="-1"') : ''}<div class="lbl">Défausse</div></div>
+      <div class="info">
+        <div class="dot" style="background:${COLORV[s.color]};color:${COLORV[s.color]}" title="Couleur demandée"></div>
+        <div class="dir" title="Sens du jeu">${s.dir === 1 ? '↻' : '↺'}</div>
+      </div>
+    </div>
+    <div class="turnmsg">${s.phase === 'play' ? (myTurn ? (s.drawn !== null ? 'Tu peux jouer la carte piochée ou passer' : 'À toi de jouer !') : `Au tour de ${esc(curName)}…`) : ''}</div>
+    <div class="log">${s.log.map(l => `<div>${esc(l)}</div>`).join('')}</div>
+    <div class="bar">
+      <button class="call" id="call" ${canCall ? '' : 'disabled'}>Dernière !</button>
+      ${myTurn && s.drawn !== null ? '<button id="pass">Passer</button>' : ''}
+    </div>
+    <div class="me ${myTurn ? 'turn' : ''}">${esc(me.name)} · ${s.hand.length} carte${s.hand.length > 1 ? 's' : ''}${me.called && s.hand.length <= 2 ? ' · « Dernière ! » annoncée' : ''}${me.unsafe ? ' · ⚠️ tu as oublié de crier !' : ''}</div>
+    <div class="hand ${s.hand.length > 10 ? 'many' : ''}">${s.hand.map(c => {
+      const ok = myTurn && playable(c) && (s.drawn === null || s.drawn === c.id);
+      return cardHTML(c, (myTurn ? (ok ? 'ok' : 'no') : '') + (s.drawn === c.id ? ' drawn' : ''), `data-id="${c.id}"`);
+    }).join('')}</div>
+  </div>
+  ${s.phase === 'over' ? overHTML() : ''}
+  ${pendingWild !== null ? `<div class="modal"><div class="in"><h2 style="margin:0">Quelle couleur ?</h2><div class="colors">
+      ${COLORS.map(c => `<button data-col="${c}" style="background:${COLORV[c]}">${COLOR_NAME[c]}</button>`).join('')}</div>
+      <button class="ghost" id="cancelwild">Annuler</button></div></div>` : ''}`;
+
+  const deck = document.getElementById('deck');
+  deck.onclick = () => { if (myTurn && s.drawn === null) send({ type: 'draw' }); };
+  document.getElementById('call').onclick = () => send({ type: 'call' });
+  const pass = document.getElementById('pass'); if (pass) pass.onclick = () => send({ type: 'pass' });
+  document.getElementById('inv').onclick = () => {
+    const url = shareLink();
+    if (navigator.share) navigator.share({ title: 'Dernière !', url }).catch(() => {});
+    else (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast('Lien copié !'), () => prompt('Lien de la partie :', url));
+  };
+  $app.querySelectorAll('[data-catch]').forEach(b => b.onclick = () => send({ type: 'catch', target: +b.dataset.catch }));
+  $app.querySelectorAll('.hand .card').forEach(b => b.onclick = () => {
+    const c = s.hand.find(x => x.id === +b.dataset.id);
+    if (!c) return;
+    if (!myTurn) return toast("Ce n'est pas ton tour");
+    if (!b.classList.contains('ok')) return toast(s.drawn !== null ? 'Joue la carte piochée ou passe' : 'Cette carte ne peut pas être posée');
+    if (c.c === 'w') { pendingWild = c.id; render(); return; }
+    send({ type: 'play', id: c.id });
+  });
+  $app.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { const id = pendingWild; pendingWild = null; send({ type: 'play', id, color: b.dataset.col }); render(); });
+  const cw = document.getElementById('cancelwild'); if (cw) cw.onclick = () => { pendingWild = null; render(); };
+  const nx = document.getElementById('next'); if (nx) nx.onclick = () => send({ type: 'start' });
+}
+
+function overHTML() {
+  const s = state, w = s.players[s.winner];
+  const ranked = s.players.map((p, i) => ({ ...p, i })).sort((a, b) => b.score - a.score);
+  return `<div class="modal"><div class="in">
+    <h2 style="margin:0">${s.winner === s.me ? '🎉 Tu gagnes la manche !' : `${esc(w.name)} gagne la manche`}</h2>
+    <p class="sub">+${s.lastPts} points</p>
+    <ul class="scores">${ranked.map(p => `<li><span>${esc(p.name)}${p.i === s.me ? ' (toi)' : ''}</span><b>${p.score} pts</b></li>`).join('')}</ul>
+    ${isHost ? '<button class="primary" id="next">Manche suivante</button>' : '<p class="sub">En attente de l\'hôte pour la manche suivante…</p>'}
+  </div></div>`;
+}
+
+window.addEventListener('beforeunload', e => { if (isHost && G.players.length > 1) { e.preventDefault(); e.returnValue = ''; } });
+render();
+</script>
+</body>
+</html>

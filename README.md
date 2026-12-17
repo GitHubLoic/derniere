@@ -1,0 +1,33 @@
+# Dernière !
+
+Jeu de cartes de défausse multijoueur en ligne, à jouer entre amis en se partageant un lien.
+2 à 8 joueurs, sur téléphone ou ordinateur, avec des robots pour compléter la table.
+
+## Jouer
+
+1. Ouvrir le site, entrer son prénom → **Créer une partie**.
+2. Envoyer le lien affiché (bouton Copier / Partager).
+3. Les amis ouvrent le lien, entrent leur prénom → **Rejoindre**. L'hôte lance la partie.
+
+## Règles
+
+- Chacun reçoit 7 cartes. Pose une carte de la **même couleur** ou du **même symbole** que celle du dessus,
+  sinon pioche une carte (jouable tout de suite si elle convient).
+- **⊘** le suivant passe · **⇄** changement de sens · **+2** le suivant pioche 2 et passe ·
+  **★ Joker** choix de la couleur · **+4** Joker, le suivant pioche 4 et passe.
+- Avec 2 cartes ou moins, appuie sur **« Dernière ! »**. Si tu oublies, un autre peut faire **« Contre ! »** :
+  tu pioches 2 cartes.
+- Le premier qui vide sa main gagne la manche et marque les points des cartes restantes
+  (chiffres = valeur, actions = 20, jokers = 50).
+
+## Hébergement (GitHub Pages)
+
+Settings → Pages → *Deploy from a branch* → `main` / `/ (root)` → Save.
+Le jeu sera à l'adresse `https://githubloic.github.io/derniere/`.
+
+## Fonctionnement
+
+Un seul fichier `index.html`, sans build. Les navigateurs se connectent directement entre eux
+(WebRTC via [PeerJS](https://peerjs.com)). L'appareil qui crée la partie fait office de table :
+il doit garder la page ouverte. Un joueur qui recharge sa page retrouve sa main ; un joueur
+déconnecté joue en automatique.

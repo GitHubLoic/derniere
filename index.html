@@ -153,6 +153,22 @@
   .hand .card.sel{transform:translateY(-30px)!important;box-shadow:0 0 0 3px #fff,0 0 24px rgba(255,255,255,.6);z-index:2}
   .hand .card.sel::after{content:attr(data-n);position:absolute;top:4px;right:4px;background:#fff;color:#1b1838;font-weight:900;font-size:.8rem;
     width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+  .flash{position:absolute;inset:0;background:radial-gradient(circle,rgba(255,40,40,.15),rgba(255,0,0,.55));animation:flash .9s ease-out forwards}
+  .flash.big{background:radial-gradient(circle,rgba(0,0,0,.2),rgba(200,0,0,.8))}
+  @keyframes flash{0%{opacity:0}10%{opacity:1}100%{opacity:0}}
+  body.shake #app{animation:shake .6s}
+  @keyframes shake{10%,90%{transform:translate(-2px,1px)}20%,80%{transform:translate(5px,-3px) rotate(.5deg)}30%,50%,70%{transform:translate(-9px,4px) rotate(-1deg)}40%,60%{transform:translate(9px,-4px) rotate(1deg)}}
+  .proj{position:absolute;font-size:96px;line-height:1;transform:translate(-50%,-50%);filter:drop-shadow(0 8px 14px rgba(0,0,0,.6));animation:proj 1.3s cubic-bezier(.5,0,.6,1) forwards}
+  @keyframes proj{0%{transform:translate(-50%,-50%) scale(.3) rotate(-30deg);opacity:0}15%{opacity:1;transform:translate(-50%,-50%) scale(1.4) rotate(10deg)}
+    45%{transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1.6) rotate(-8deg)}55%{transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(2) rotate(6deg)}
+    80%{opacity:1;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1.7) rotate(0)}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1.4)}}
+  .boom{position:absolute;font-size:120px;line-height:1;transform:translate(-50%,-50%);animation:boom 1s ease-out forwards}
+  @keyframes boom{0%{transform:translate(-50%,-50%) scale(.2);opacity:1}40%{transform:translate(-50%,-50%) scale(1.5);opacity:1}100%{transform:translate(-50%,-50%) scale(2.2);opacity:0}}
+  .banner{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);text-align:center;width:min(92vw,620px);animation:banner 2.2s ease-out forwards}
+  .banner b{display:block;font-size:clamp(64px,18vw,140px);line-height:1;font-weight:900;color:#ff3b30;-webkit-text-stroke:3px #fff;text-shadow:0 8px 0 #7a0000,0 14px 30px rgba(0,0,0,.6);letter-spacing:-.04em}
+  .banner span{display:inline-block;margin-top:8px;font-size:clamp(20px,5vw,34px);font-weight:900;color:#fff;background:#111;padding:6px 16px;border-radius:12px;transform:rotate(-3deg);box-shadow:0 6px 18px rgba(0,0,0,.6)}
+  @keyframes banner{0%{opacity:0;transform:translate(-50%,-50%) scale(3) rotate(-10deg)}12%{opacity:1;transform:translate(-50%,-50%) scale(.9) rotate(2deg)}20%{transform:translate(-50%,-50%) scale(1.05) rotate(-1deg)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(1)}}
+  @media (prefers-reduced-motion:reduce){.proj,.boom,.banner{animation-duration:2s}}
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#ff6b5b;color:#fff;padding:10px 16px;border-radius:12px;font-weight:600;
     opacity:0;pointer-events:none;transition:opacity .25s;z-index:20;max-width:90vw;text-align:center}
   #toast.show{opacity:1}
@@ -215,7 +231,8 @@ function toast(msg) {
 }
 
 /* ============================ MOTEUR (hôte) ============================ */
-const G = { players: [], deck: [], discard: [], color: 'r', cur: 0, dir: 1, phase: 'lobby', drawn: null, winner: null, log: [], round: 0, lastPts: 0, pending: 0, opts: { cut: false, stack: false, multi: false } };
+const G = { players: [], deck: [], discard: [], color: 'r', cur: 0, dir: 1, phase: 'lobby', drawn: null, winner: null, log: [], round: 0, lastPts: 0, pending: 0, opts: { cut: false, stack: false, multi: false, trash: false } };
+let fxQueue = [];
 
 function makeDeck() {
   let id = 0; const d = [];
@@ -326,7 +343,7 @@ function actInner(pi, p, a) {
     }
     case 'opts': {
       if (pi !== 0 || G.phase === 'play') return;
-      G.opts = { cut: !!a.cut, stack: !!a.stack, multi: !!a.multi }; return;
+      G.opts = { cut: !!a.cut, stack: !!a.stack, multi: !!a.multi, trash: !!a.trash }; return;
     }
     case 'addbot': {
       if (pi !== 0 || G.phase !== 'lobby') return;
@@ -399,6 +416,7 @@ function actInner(pi, p, a) {
           const k2 = (card.v === '+2' ? 2 : 4) * nb;
           if (G.opts.stack) { G.pending += k2; G.cur = nextIdx(pi); log(`${victim.name} doit poser un +2/+4… ou piocher ${G.pending} !`); }
           else { drawCards(victim, k2); log(`${victim.name} pioche ${k2} et passe.`); G.cur = nextIdx(pi, 2); }
+          if (G.opts.trash) fxQueue.push({ k: 'hit', from: pi, to: nextIdx(pi), n: G.opts.stack ? G.pending : k2, four: card.v === '+4' });
           break;
         }
         default: G.cur = nextIdx(pi);
@@ -417,6 +435,7 @@ function actInner(pi, p, a) {
       if (G.pending) {
         const k3 = G.pending; G.pending = 0; drawCards(p, k3);
         if (k3 >= 4) botEmote(pi, 'triste', 0.7);
+        if (G.opts.trash && k3 >= 6) fxQueue.push({ k: 'ko', to: pi, n: k3 });
         log(`${p.name} pioche ${k3} cartes et passe.`); G.cur = nextIdx(pi); return;
       }
       const before = p.hand.length;
@@ -451,6 +470,13 @@ function broadcast() {
     if (p.conn && p.conn.open) { try { p.conn.send({ t: 'state', s: viewFor(i) }); } catch (e) {} }
   });
   state = viewFor(0); render();
+  if (fxQueue.length) {
+    const q = fxQueue; fxQueue = [];
+    q.forEach(f => {
+      G.players.forEach(p => { if (p.conn && p.conn.open) { try { p.conn.send({ t: 'fx', f }); } catch (e) {} } });
+      showFx(f);
+    });
+  }
   scheduleAuto();
 }
 
@@ -675,6 +701,7 @@ function join() {
     if (d.t === 'state') { state = d.s; screen = 'game'; render(); }
     else if (d.t === 'err') { if (screen === 'game') toast(d.msg); else giveUp(d.msg); }
     else if (d.t === 'emote') { if (ALL_EMO.has(d.e)) showEmote(d.p, d.e); }
+    else if (d.t === 'fx') { if (d.f && typeof d.f === 'object') showFx(d.f); }
     else if (d.t === 'kicked') { state = null; giveUp("L'hôte t'a retiré de la table."); }
   };
   const lost = c => { if (alive() && c === conn && screen === 'game') { screen = 'lost'; render(); } };
@@ -799,7 +826,7 @@ function rulesHTML() {
   <p>Chaque joueur reçoit 7 cartes. À ton tour, pose une carte de la <b>même couleur</b> ou du <b>même symbole</b> que la carte du dessus. Sinon, pioche une carte : si elle est jouable tu peux la poser, sinon ton tour passe.</p>
   <p><b>⊘</b> le suivant passe son tour · <b>⇄</b> changement de sens · <b>+2</b> le suivant pioche 2 et passe · <b>★ Joker</b> tu choisis la couleur · <b>+4</b> Joker, le suivant pioche 4 et passe.</p>
   <p>Quand il ne te reste qu'une carte, appuie sur <b>« Dernière ! »</b> (dès que tu en as 2 en main, avant de jouer). Si tu oublies, les autres peuvent crier <b>« Contre ! »</b> avant que le joueur suivant ne joue : tu pioches 2 cartes.</p>
-  <p><b>Options</b> (choisies par l'hôte dans le salon) : <b>✂️ Coupe</b> — si tu as exactement la même carte que celle qui vient d'être posée, pose-la tout de suite, même hors de ton tour ; le jeu repart après toi. <b>🃏 Multi-cartes</b> — pose d'un coup toutes tes cartes de même symbole (plusieurs +2 s'additionnent, plusieurs ⊘ sautent plusieurs joueurs). <b>Cumul des +2</b> — face à un +2 / +4, renvoie un +2 / +4 et le total passe au suivant ; celui qui ne peut pas pioche tout.</p>
+  <p><b>Options</b> (choisies par l'hôte dans le salon) : <b>✂️ Coupe</b> — si tu as exactement la même carte que celle qui vient d'être posée, pose-la tout de suite, même hors de ton tour ; le jeu repart après toi. <b>🖕 Animations trash</b> — un +2 / +4 déclenche une animation bien violente sur la victime. <b>🃏 Multi-cartes</b> — pose d'un coup toutes tes cartes de même symbole (plusieurs +2 s'additionnent, plusieurs ⊘ sautent plusieurs joueurs). <b>Cumul des +2</b> — face à un +2 / +4, renvoie un +2 / +4 et le total passe au suivant ; celui qui ne peut pas pioche tout.</p>
   <p>Le premier à vider sa main gagne la manche et marque les points des cartes restantes des autres (chiffres = valeur, actions = 20, jokers = 50).</p></details>`;
 }
 
@@ -832,6 +859,7 @@ function renderHome() {
 
 const OPTS = [
   ['cut', '✂️ Coupe', 'Si quelqu\'un pose une carte et que tu as exactement la même (même couleur, même symbole), tu peux la poser tout de suite, même si ce n\'est pas ton tour. Le jeu repart après toi.'],
+  ['trash', '🖕 Animations trash', 'Quand un +2 ou un +4 tombe : doigt d\'honneur qui fonce sur la victime, explosion, écran qui tremble, flash rouge et petite phrase bien sentie. Le téléphone de la victime vibre.'],
   ['multi', '🃏 Multi-cartes', 'À ton tour, pose d\'un coup toutes tes cartes de même symbole (ex. trois 4) : touche la première, ajoute les autres, puis « Poser ». Plusieurs +2 s\'additionnent, plusieurs ⊘ font sauter plusieurs joueurs, deux ⇄ s\'annulent.'],
   ['stack', 'Cumul des +2', 'Un +2 (ou +4) ne fait plus piocher tout de suite : le suivant peut renvoyer un +2 / +4 et le total passe au joueur d\'après. Celui qui ne peut pas pioche tout. Avec la Coupe, on peut aussi couper un +2 avec le même +2.']
 ];
@@ -856,15 +884,59 @@ function bindEmo() {
     if (state && state.phase !== 'lobby') render();
   });
 }
-function showEmote(pi, e) {
-  const fx = document.getElementById('fx');
+function anchorRect(pi) {
   let el = null;
   if (sim) el = $app.querySelector(`.simp[data-p="${pi}"]`);
   else if (state && pi === state.me) el = $app.querySelector('.me') || $app.querySelector(`li[data-p="${pi}"]`);
   else el = $app.querySelector(`[data-p="${pi}"]`);
-  const r = el ? el.getBoundingClientRect() : { left: innerWidth / 2 - 40, top: innerHeight / 2, width: 80, height: 0 };
-  const players = sim ? G.players : state ? state.players : [];
-  const name = players[pi] ? players[pi].name : '';
+  return el ? el.getBoundingClientRect() : { left: innerWidth / 2 - 40, top: innerHeight / 2, width: 80, height: 0 };
+}
+const playerName = pi => { const pl = sim ? G.players : state ? state.players : []; return pl[pi] ? pl[pi].name : ''; };
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const TAUNTS = [
+  n => `Dans ta face, ${n} !`, n => `Prends ça, ${n} !`, n => `Cadeau pour ${n} 🎁`, n => `${n}, ramasse !`,
+  n => `Bisous ${n} 😘`, n => `Tiens, ${n}, c'est ma tournée`, n => `${n} va pleurer`, n => `Allez ${n}, au boulot !`
+];
+const BIG = [n => `MASSACRE ! ${n} est enterré`, n => `${n} : K.O. technique`, n => `RIP ${n} 🪦`, n => `${n} ne s'en relèvera pas`];
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function showFx(f) {
+  const fx = document.getElementById('fx');
+  const to = +f.to, n = Math.max(0, Math.min(+f.n || 0, 99)), victim = playerName(to);
+  if (!victim) return;
+  const meIsVictim = !sim && state && state.me === to;
+  // flash + tremblement
+  const flash = document.createElement('div'); flash.className = 'flash' + (n >= 8 ? ' big' : ''); fx.appendChild(flash);
+  setTimeout(() => flash.remove(), 900);
+  if (!reduceMotion) { document.body.classList.remove('shake'); void document.body.offsetWidth; document.body.classList.add('shake'); setTimeout(() => document.body.classList.remove('shake'), 700); }
+  if (meIsVictim && navigator.vibrate) { try { navigator.vibrate(n >= 6 ? [200, 80, 300] : 250); } catch (e) {} }
+  const rt = anchorRect(to), tx = rt.left + rt.width / 2, ty = rt.top + Math.min(rt.height, 60) / 2;
+  if (f.k === 'hit') {
+    const rf = anchorRect(+f.from), fxx = rf.left + rf.width / 2, fyy = rf.top + Math.min(rf.height, 60) / 2;
+    const proj = document.createElement('div');
+    proj.className = 'proj';
+    proj.textContent = f.four || n >= 4 ? '🖕' : pick(['🖕', '👊', '🖕']);
+    proj.style.left = fxx + 'px'; proj.style.top = fyy + 'px';
+    proj.style.setProperty('--dx', (tx - fxx) + 'px'); proj.style.setProperty('--dy', (ty - fyy) + 'px');
+    fx.appendChild(proj); setTimeout(() => proj.remove(), 1300);
+    setTimeout(() => {
+      const boom = document.createElement('div'); boom.className = 'boom'; boom.textContent = n >= 8 ? '💀' : '💥';
+      boom.style.left = tx + 'px'; boom.style.top = ty + 'px'; fx.appendChild(boom); setTimeout(() => boom.remove(), 1000);
+    }, 560);
+  } else {
+    const boom = document.createElement('div'); boom.className = 'boom'; boom.textContent = '💀';
+    boom.style.left = tx + 'px'; boom.style.top = ty + 'px'; fx.appendChild(boom); setTimeout(() => boom.remove(), 1000);
+  }
+  fx.querySelectorAll('.banner').forEach(x => x.remove());
+  const ban = document.createElement('div'); ban.className = 'banner';
+  ban.innerHTML = '<b></b><span></span>';
+  ban.querySelector('b').textContent = f.k === 'ko' ? `+${n}` : `+${n} !`;
+  ban.querySelector('span').textContent = meIsVictim ? pick(['Aïe. Ça pique.', 'Tu l\'as pas vu venir 🖕', 'Ramasse, champion 🖕', 'Vengeance ?']) : (n >= 8 || f.k === 'ko' ? pick(BIG) : pick(TAUNTS))(victim);
+  fx.appendChild(ban); setTimeout(() => ban.remove(), 2200);
+}
+function showEmote(pi, e) {
+  const fx = document.getElementById('fx');
+  const r = anchorRect(pi);
+  const name = playerName(pi);
   const d = document.createElement('div');
   d.className = 'emofly';
   d.style.left = (r.left + r.width / 2) + 'px';
@@ -927,7 +999,7 @@ function renderTable() {
   const canCall = s.phase === 'play' && !me.called && mayCall(s.hand, s.opts || {}, s.cur === s.me);
 
   $app.innerHTML = `<div class="table">
-    <div class="top"><span>Partie <b>${esc(s.code)}</b> · manche ${s.round}${opts.cut ? ' · <span class="tag">✂️ Coupe</span>' : ''}${opts.stack ? ' · <span class="tag">Cumul +2</span>' : ''}${opts.multi ? ' · <span class="tag">🃏 Multi</span>' : ''}</span><span class="grow"></span>
+    <div class="top"><span>Partie <b>${esc(s.code)}</b> · manche ${s.round}${opts.cut ? ' · <span class="tag">✂️ Coupe</span>' : ''}${opts.stack ? ' · <span class="tag">Cumul +2</span>' : ''}${opts.multi ? ' · <span class="tag">🃏 Multi</span>' : ''}${opts.trash ? ' · <span class="tag">🖕 Trash</span>' : ''}</span><span class="grow"></span>
       <button class="ghost" id="inv" style="padding:.35em .8em;font-size:.8rem">Inviter</button></div>
     <div class="opps">${others.map(i => {
       const p = s.players[i];
@@ -1043,6 +1115,7 @@ function renderSim() {
       <button class="ghost sbtn tog" id="o-cut"></button>
       <button class="ghost sbtn tog" id="o-stack"></button>
       <button class="ghost sbtn tog" id="o-multi"></button>
+      <button class="ghost sbtn tog" id="o-trash"></button>
       <button class="ghost sbtn" id="restart">↺ Nouvelle</button>
       <button class="ghost sbtn" id="quit">✕</button>
     </div><div id="simbody"></div></div>`;
@@ -1050,7 +1123,7 @@ function renderSim() {
     document.getElementById('speed').onchange = e => { simSpeed = +e.target.value; scheduleAuto(); };
     document.getElementById('count').onchange = e => { simCount = +e.target.value; startSim(); };
     document.getElementById('restart').onclick = startSim;
-    for (const k of ['cut', 'stack', 'multi']) document.getElementById('o-' + k).onclick = () => { G.opts = { ...G.opts, [k]: !G.opts[k] }; if (k === 'stack' && !G.opts.stack && G.pending) { const v = G.players[G.cur]; drawCards(v, G.pending); G.pending = 0; G.cur = nextIdx(G.cur); } broadcast(); };
+    for (const k of ['cut', 'stack', 'multi', 'trash']) document.getElementById('o-' + k).onclick = () => { G.opts = { ...G.opts, [k]: !G.opts[k] }; if (k === 'stack' && !G.opts.stack && G.pending) { const v = G.players[G.cur]; drawCards(v, G.pending); G.pending = 0; G.cur = nextIdx(G.cur); } broadcast(); };
     document.getElementById('quit').onclick = () => { sim = false; clearTimeout(autoTimer); clearTimeout(catchTimer); state = null; screen = 'home'; render(); };
   }
   document.getElementById('simtitle').textContent = `Simulation · manche ${G.round}`;
@@ -1059,6 +1132,8 @@ function renderSim() {
   document.getElementById('o-stack').textContent = (G.opts.stack ? '☑' : '☐') + ' Cumul +2';
   document.getElementById('o-multi').textContent = (G.opts.multi ? '☑' : '☐') + ' Multi-cartes';
   document.getElementById('o-multi').classList.toggle('on', !!G.opts.multi);
+  document.getElementById('o-trash').textContent = (G.opts.trash ? '☑' : '☐') + ' Trash 🖕';
+  document.getElementById('o-trash').classList.toggle('on', !!G.opts.trash);
   document.getElementById('o-cut').classList.toggle('on', G.opts.cut); document.getElementById('o-stack').classList.toggle('on', G.opts.stack);
   document.getElementById('simbody').innerHTML = `
     <div class="mid" style="flex:none;padding:14px 10px 26px">

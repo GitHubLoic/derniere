@@ -169,6 +169,10 @@
   .banner span{display:inline-block;margin-top:8px;font-size:clamp(20px,5vw,34px);font-weight:900;color:#fff;background:#111;padding:6px 16px;border-radius:12px;transform:rotate(-3deg);box-shadow:0 6px 18px rgba(0,0,0,.6)}
   @keyframes banner{0%{opacity:0;transform:translate(-50%,-50%) scale(3) rotate(-10deg)}12%{opacity:1;transform:translate(-50%,-50%) scale(.9) rotate(2deg)}20%{transform:translate(-50%,-50%) scale(1.05) rotate(-1deg)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(1)}}
   @media (prefers-reduced-motion:reduce){.proj,.boom,.banner{animation-duration:2s}}
+  .card.long .face{font-size:calc(var(--cw)*.34)}
+  .opp.dead,.simp.dead{opacity:.35;filter:grayscale(1)}
+  .tag.carn{background:#7a0000;color:#fff}
+  .danger{color:var(--r);font-weight:800}
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#ff6b5b;color:#fff;padding:10px 16px;border-radius:12px;font-weight:600;
     opacity:0;pointer-events:none;transition:opacity .25s;z-index:20;max-width:90vw;text-align:center}
   #toast.show{opacity:1}
@@ -191,7 +195,10 @@
 const PREFIX = 'derniere-carte-v1-';
 const COLORS = ['r', 'j', 'v', 'b'];
 const COLOR_NAME = { r: 'Corail', j: 'Soleil', v: 'Menthe', b: 'Océan', w: 'Joker' };
-const GLYPH = { skip: '⊘', rev: '⇄', '+2': '+2', wild: '★', '+4': '+4' };
+const GLYPH = { skip: '⊘', rev: '⇄', '+2': '+2', wild: '★', '+4': '+4', '+6': '+6', '+10': '+10', tornado: '🌪', purge: '🔥', roul: '🎯' };
+const CNAME = { tornado: 'Tornade', purge: 'Purge' };
+const DRAW = { '+2': 2, '+4': 4, '+6': 6, '+10': 10 };
+const ELIM = 25;
 const BOT_NAMES = ['Robotine', 'Bip-Bop', 'Algo', 'Gégé.exe', 'Calculette', 'Tournevis'];
 const MAX_PLAYERS = 8;
 
@@ -204,7 +211,7 @@ let token = sessionStorage.getItem('dc-token');
 if (!token) { token = Math.random().toString(36).slice(2) + Date.now().toString(36); sessionStorage.setItem('dc-token', token); }
 
 let isHost = false, peer = null, conn = null, state = null, screen = 'home', homeErr = '', code = '';
-let pendingWild = null, emoOpen = false, sel = [];
+let pendingWild = null, pendingSwap = null, emoOpen = false, sel = [];
 const EMOTES = { joie: ['😄', '🥳', '😍', '👍', '😎'], triste: ['😢', '😭', '😩', '💀', '🙏'], provoc: ['😜', '😏', '🤡', '😈', '🐢', '🥱'] };
 const EMO_LABEL = { joie: 'Content', triste: 'Triste', provoc: 'Provoc' };
 const ALL_EMO = new Set(Object.values(EMOTES).flat());
@@ -231,10 +238,10 @@ function toast(msg) {
 }
 
 /* ============================ MOTEUR (hôte) ============================ */
-const G = { players: [], deck: [], discard: [], color: 'r', cur: 0, dir: 1, phase: 'lobby', drawn: null, winner: null, log: [], round: 0, lastPts: 0, pending: 0, opts: { cut: false, stack: false, multi: false, trash: false } };
+const G = { players: [], deck: [], discard: [], color: 'r', cur: 0, dir: 1, phase: 'lobby', drawn: null, winner: null, log: [], round: 0, lastPts: 0, pending: 0, opts: { cut: false, stack: false, multi: false, trash: false, carnage: false } };
 let fxQueue = [];
 
-function makeDeck() {
+function makeDeck(carn) {
   let id = 0; const d = [];
   const add = (c, v) => d.push({ id: id++, c, v });
   for (const c of COLORS) {
@@ -243,17 +250,22 @@ function makeDeck() {
     for (const v of ['skip', 'rev', '+2']) { add(c, v); add(c, v); }
   }
   for (let i = 0; i < 4; i++) { add('w', 'wild'); add('w', '+4'); }
+  if (carn) {
+    for (const c of COLORS) { add(c, 'tornado'); add(c, 'tornado'); add(c, 'purge'); add(c, '+2'); }
+    for (let i = 0; i < 4; i++) { add('w', '+6'); add('w', 'roul'); }
+    add('w', '+10'); add('w', '+10');
+  }
   return d;
 }
 const topCard = () => G.discard[G.discard.length - 1];
 /* Règles partagées hôte / joueurs : top = carte du dessus, color = couleur demandée, pending = cartes à piocher cumulées. */
-function rulePlay(c, top, color, pending) {
-  if (pending > 0) return c.v === '+4' || (c.v === '+2' && top.v === '+2');
+function rulePlay(c, top, color, pending, carn) {
+  if (pending > 0) return carn ? !!DRAW[c.v] : c.v === '+4' || (c.v === '+2' && top.v === '+2');
   return c.c === 'w' || c.c === color || c.v === top.v;
 }
 function ruleCut(c, top, pending, opts) {
   if (!opts.cut || !top || c.c === 'w' || c.c !== top.c || c.v !== top.v) return false;
-  return pending === 0 || (opts.stack && c.v === '+2');
+  return pending === 0 || ((opts.stack || opts.carnage) && !!DRAW[c.v]);
 }
 /* « Dernière ! » : avec 2 cartes ou moins, ou (multi-cartes) si un groupe de même symbole te laisse 1 carte. */
 function mayCall(hand, opts, myTurn) {
@@ -262,10 +274,15 @@ function mayCall(hand, opts, myTurn) {
   const cnt = {}; hand.forEach(c => cnt[c.v] = (cnt[c.v] || 0) + 1);
   return Object.values(cnt).some(n => n === hand.length - 1);
 }
-const isPlayable = c => rulePlay(c, topCard(), G.color, G.pending);
+const isPlayable = c => rulePlay(c, topCard(), G.color, G.pending, G.opts.carnage);
 const canCut = c => ruleCut(c, topCard(), G.pending, G.opts);
-const nextIdx = (from, steps = 1) => { const n = G.players.length; return (((from + G.dir * steps) % n) + n) % n; };
-const cardLabel = c => c.c === 'w' ? (c.v === '+4' ? 'un Joker +4' : 'un Joker') : `${GLYPH[c.v] || c.v} ${COLOR_NAME[c.c]}`;
+const nextIdx = (from, steps = 1) => {
+  const n = G.players.length; let i = from, guard = 0;
+  while (steps > 0 && guard++ < 200) { i = (((i + G.dir) % n) + n) % n; if (!G.players[i].out) steps--; }
+  return i;
+};
+const activeCount = () => G.players.filter(q => !q.out).length;
+const cardLabel = c => c.c === 'w' ? (c.v === 'wild' ? 'un Joker' : c.v === 'roul' ? 'une 🎯 Roulette' : `un Joker ${c.v}`) : `${CNAME[c.v] ? GLYPH[c.v] + ' ' + CNAME[c.v] : GLYPH[c.v] || c.v} ${COLOR_NAME[c.c]}`;
 const points = c => /^\d$/.test(c.v) ? +c.v : c.c === 'w' ? 50 : 20;
 
 function log(m) { G.log.push(m); if (G.log.length > 4) G.log.shift(); }
@@ -282,13 +299,30 @@ function drawCards(p, n) {
     if (!G.deck.length) refill();
     if (!G.deck.length) break;
     p.hand.push(G.deck.pop());
+    if (G.opts.carnage && G.phase === 'play' && p.hand.length >= ELIM) { eliminate(p); return; }
   }
   if (p.hand.length > 1) { p.called = false; p.unsafe = false; }
 }
+function eliminate(p) {
+  if (p.out) return;
+  p.out = true; p.called = false; p.unsafe = false; p.deadPts = p.hand.reduce((t, c) => t + points(c), 0);
+  G.deck = p.hand.concat(G.deck); p.hand = [];
+  log(`💀 ${p.name} atteint ${ELIM} cartes : ÉLIMINÉ !`);
+  const i = G.players.indexOf(p);
+  if (G.opts.trash) fxQueue.push({ k: 'ko', to: i, n: ELIM });
+  botEmote(i, 'triste', 0.9);
+}
+/* Après chaque action : dernier survivant, joueur courant éliminé. */
+function afterAction() {
+  if (G.phase !== 'play') return;
+  const alive = G.players.map((q, i) => q.out ? -1 : i).filter(i => i >= 0);
+  if (alive.length === 1) { G.pending = 0; log(`${G.players[alive[0]].name} est le dernier survivant !`); endRound(alive[0]); return; }
+  if (G.players[G.cur] && G.players[G.cur].out) { G.drawn = null; G.cur = nextIdx(G.cur); }
+}
 
 function startRound() {
-  G.deck = shuffle(makeDeck()); G.discard = [];
-  for (const p of G.players) { p.hand = []; p.called = false; p.unsafe = false; }
+  G.deck = shuffle(makeDeck(G.opts.carnage)); G.discard = [];
+  for (const p of G.players) { p.hand = []; p.called = false; p.unsafe = false; p.out = false; p.deadPts = 0; }
   for (let i = 0; i < 7; i++) for (const p of G.players) p.hand.push(G.deck.pop());
   let c;
   while (true) { c = G.deck.pop(); if (/^\d$/.test(c.v)) break; G.deck.unshift(c); }
@@ -300,7 +334,7 @@ function startRound() {
 
 function endRound(wi) {
   let pts = 0;
-  G.players.forEach((q, i) => { if (i !== wi) pts += q.hand.reduce((s, c) => s + points(c), 0); });
+  G.players.forEach((q, i) => { if (i !== wi) pts += q.out ? (q.deadPts || 0) : q.hand.reduce((s, c) => s + points(c), 0); });
   G.players[wi].score += pts; G.lastPts = pts;
   G.phase = 'over'; G.winner = wi; G.drawn = null;
   log(`${G.players[wi].name} remporte la manche (+${pts} pts) !`);
@@ -317,8 +351,10 @@ function act(pi, a) {
     if (!ALL_EMO.has(a.e) || now - (p.lastEmo || 0) < 1200) return;
     p.lastEmo = now; emitEmote(pi, a.e); return;
   }
+  if (p.out && !['start', 'addbot', 'kick', 'opts'].includes(a.type)) return 'Tu es éliminé 💀';
   const r = actInner(pi, p, a);
   if (typeof r === 'string') return r;
+  afterAction();
   broadcast();
 }
 function emitEmote(pi, e) {
@@ -343,7 +379,7 @@ function actInner(pi, p, a) {
     }
     case 'opts': {
       if (pi !== 0 || G.phase === 'play') return;
-      G.opts = { cut: !!a.cut, stack: !!a.stack, multi: !!a.multi, trash: !!a.trash }; return;
+      G.opts = { cut: !!a.cut, stack: !!a.stack, multi: !!a.multi, trash: !!a.trash, carnage: !!a.carnage }; return;
     }
     case 'addbot': {
       if (pi !== 0 || G.phase !== 'lobby') return;
@@ -389,12 +425,26 @@ function actInner(pi, p, a) {
         if (!canCut(card)) return G.opts.cut ? 'Pour couper, il faut la carte identique (même couleur, même symbole)' : "Ce n'est pas ton tour";
       } else {
         if (G.drawn !== null && card.id !== G.drawn) return 'Tu ne peux jouer que la carte piochée (ou passer)';
-        if (!isPlayable(card)) return G.pending ? `Pose un +2 / +4 ou pioche ${G.pending} cartes` : 'Cette carte ne peut pas être posée';
+        if (!isPlayable(card)) return G.pending ? `Pose une carte + ou pioche ${G.pending} cartes` : 'Cette carte ne peut pas être posée';
       }
       const last = cards[cards.length - 1], nb = cards.length;
       if (last.c === 'w' && !COLORS.includes(a.color)) return 'Choisis une couleur';
+      let swapT = -1;
+      if (G.opts.carnage && card.v === '7') {
+        swapT = Number.isInteger(a.target) ? a.target : -1;
+        const tt = G.players[swapT];
+        if (!tt || swapT === pi || tt.out) {
+          swapT = G.players.map((q, i) => i).filter(i => i !== pi && !G.players[i].out).sort((x, y) => G.players[x].hand.length - G.players[y].hand.length)[0];
+        }
+      }
       G.players.forEach((q, i) => { if (i !== pi) q.unsafe = false; });
       p.hand = p.hand.filter(c => !ids.includes(c.id)); cards.forEach(c => G.discard.push(c)); G.drawn = null;
+      if (card.v === 'purge') {
+        const cols = new Set(cards.map(c => c.c));
+        const gone = p.hand.filter(c => cols.has(c.c));
+        if (gone.length) { p.hand = p.hand.filter(c => !cols.has(c.c)); G.discard.splice(G.discard.length - 1, 0, ...gone); }
+        p.purged = gone.length;
+      }
       G.color = last.c === 'w' ? a.color : last.c;
       log(`${cut ? '✂️ Coupe ! ' : ''}${p.name} pose ${nb > 1 ? nb + ' cartes d\'un coup : ' + cards.map(cardLabel).join(', ') : cardLabel(card)}${last.c === 'w' ? ' → ' + COLOR_NAME[G.color] : ''}.`);
       if (nb > 1) botEmote(pi, 'provoc', 0.6);
@@ -402,21 +452,56 @@ function actInner(pi, p, a) {
       if (p.hand.length === 1 && !p.called) p.unsafe = true;
       const victim = G.players[nextIdx(pi)];
       if (cut) botEmote(pi, 'provoc', 0.5);
-      if (/\+2|\+4/.test(card.v)) { botEmote(pi, 'provoc', 0.25); botEmote(nextIdx(pi), 'triste', 0.4); }
+      if (DRAW[card.v]) { botEmote(pi, 'provoc', 0.25); botEmote(nextIdx(pi), 'triste', 0.4); }
+      const na = activeCount();
       switch (card.v) {
         case 'skip': {
-          const sk = Math.min(nb, n - 1);
+          const sk = Math.min(nb, na - 1);
           log(sk > 1 ? `${sk} joueurs passent leur tour.` : `${victim.name} passe son tour.`); G.cur = nextIdx(pi, 1 + sk); break;
         }
         case 'rev':
-          if (nb % 2) { G.dir *= -1; log('Changement de sens !'); G.cur = n === 2 ? pi : nextIdx(pi); }
+          if (nb % 2) { G.dir *= -1; log('Changement de sens !'); G.cur = na === 2 ? pi : nextIdx(pi); }
           else { log('Double changement de sens : on ne change rien !'); G.cur = nextIdx(pi); }
           break;
-        case '+2': case '+4': {
-          const k2 = (card.v === '+2' ? 2 : 4) * nb;
-          if (G.opts.stack) { G.pending += k2; G.cur = nextIdx(pi); log(`${victim.name} doit poser un +2/+4… ou piocher ${G.pending} !`); }
+        case 'tornado': log(`🌪 Tornade ! Tout le monde passe, ${p.name} rejoue.`); G.cur = pi; break;
+        case 'purge': log(p.purged ? `🔥 Purge : ${p.name} se débarrasse de ${p.purged} carte${p.purged > 1 ? 's' : ''} de plus !` : '🔥 Purge… mais rien à brûler.'); G.cur = nextIdx(pi); break;
+        case 'roul': {
+          let k = 0;
+          if (p.hand.length) {
+            while (k < 40 && !victim.out) {
+              const before = victim.hand.length; drawCards(victim, 1);
+              if (victim.out || victim.hand.length === before) break;
+              k++; if (victim.hand[victim.hand.length - 1].c === G.color) break;
+            }
+            log(`🎯 Roulette : ${victim.name} pioche ${k} carte${k > 1 ? 's' : ''} avant de tomber sur du ${COLOR_NAME[G.color]}${victim.out ? '… et explose' : ''} !`);
+            if (G.opts.trash && k >= 3) fxQueue.push({ k: 'hit', from: pi, to: nextIdx(pi), n: k, four: k >= 6 });
+          }
+          G.cur = nextIdx(pi, 2); break;
+        }
+        case '7': {
+          if (swapT >= 0 && p.hand.length) {
+            const t = G.players[swapT];
+            [p.hand, t.hand] = [t.hand, p.hand];
+            [p, t].forEach(q => { q.called = false; q.unsafe = false; });
+            log(`🔄 ${p.name} échange sa main avec ${t.name} !`); botEmote(swapT, 'triste', 0.5);
+          }
+          G.cur = nextIdx(pi); break;
+        }
+        case '0': {
+          if (G.opts.carnage && p.hand.length) {
+            const order = []; let i = pi;
+            do { order.push(i); i = nextIdx(i); } while (i !== pi && order.length < 20);
+            const hands = order.map(j => G.players[j].hand);
+            order.forEach((j, k) => { G.players[j].hand = hands[(k - 1 + order.length) % order.length]; G.players[j].called = false; G.players[j].unsafe = false; });
+            log('🌀 Toutes les mains tournent !');
+          }
+          G.cur = nextIdx(pi); break;
+        }
+        case '+2': case '+4': case '+6': case '+10': {
+          const k2 = DRAW[card.v] * nb;
+          if (G.opts.stack || G.opts.carnage) { G.pending += k2; G.cur = nextIdx(pi); log(`${victim.name} doit poser une carte +… ou piocher ${G.pending} !`); }
           else { drawCards(victim, k2); log(`${victim.name} pioche ${k2} et passe.`); G.cur = nextIdx(pi, 2); }
-          if (G.opts.trash) fxQueue.push({ k: 'hit', from: pi, to: nextIdx(pi), n: G.opts.stack ? G.pending : k2, four: card.v === '+4' });
+          if (G.opts.trash) fxQueue.push({ k: 'hit', from: pi, to: nextIdx(pi), n: G.opts.stack || G.opts.carnage ? G.pending : k2, four: DRAW[card.v] >= 4 });
           break;
         }
         default: G.cur = nextIdx(pi);
@@ -434,6 +519,7 @@ function actInner(pi, p, a) {
       G.players.forEach((q, i) => { if (i !== pi) q.unsafe = false; });
       if (G.pending) {
         const k3 = G.pending; G.pending = 0; drawCards(p, k3);
+        if (p.out) { G.cur = nextIdx(pi); return; }
         if (k3 >= 4) botEmote(pi, 'triste', 0.7);
         if (G.opts.trash && k3 >= 6) fxQueue.push({ k: 'ko', to: pi, n: k3 });
         log(`${p.name} pioche ${k3} cartes et passe.`); G.cur = nextIdx(pi); return;
@@ -456,7 +542,7 @@ function actInner(pi, p, a) {
 function viewFor(pi) {
   return {
     me: pi, phase: G.phase, round: G.round, code,
-    players: G.players.map(q => ({ name: q.name, count: q.hand.length, bot: !!q.bot, on: !!(q.bot || q.local || (q.conn && q.conn.open)), called: q.called, unsafe: q.unsafe, score: q.score })),
+    players: G.players.map(q => ({ name: q.name, out: !!q.out, count: q.hand.length, bot: !!q.bot, on: !!(q.bot || q.local || (q.conn && q.conn.open)), called: q.called, unsafe: q.unsafe, score: q.score })),
     hand: (G.players[pi].hand || []).slice().sort(sortCards),
     top: G.discard.length ? topCard() : null, color: G.color, cur: G.cur, dir: G.dir, deck: G.deck.length,
     drawn: G.cur === pi ? G.drawn : null, pending: G.pending, opts: G.opts, log: G.log.slice(), winner: G.winner, lastPts: G.lastPts
@@ -530,7 +616,14 @@ function botTurn(pi) {
     if (!ok.length) return act(pi, { type: 'draw' });
     const nextFew = G.players[nextIdx(pi)].hand.length <= 2;
     ok.sort((a, b) => score(b) - score(a));
-    function score(c) { let s = c.c === 'w' ? -10 : 0; if (nextFew && /skip|\+2|\+4/.test(c.v)) s += 30; if (c.c === G.color) s += 2; return s + Math.random(); }
+    function score(c) {
+      let s = c.c === 'w' ? -10 : 0;
+      if (nextFew && (c.v === 'skip' || DRAW[c.v] || c.v === 'roul')) s += 30;
+      if (c.v === 'purge') s += 3 * p.hand.filter(x => x.c === c.c).length;
+      if (c.v === 'tornado') s += 4;
+      if (G.opts.carnage && c.v === '7') s += p.hand.length > 6 ? 12 : -5;
+      if (c.c === G.color) s += 2; return s + Math.random();
+    }
     choice = ok[0];
   }
   let ids = [choice.id];
@@ -539,7 +632,8 @@ function botTurn(pi) {
     ids = ids.concat(same.map(c => c.id));
   }
   if (p.hand.length - ids.length === 1 && !p.called && (p.bot ? Math.random() < 0.8 : true)) actInner(pi, p, { type: 'call' });
-  act(pi, { type: 'play', ids, color: bestColor(p.hand.filter(c => !ids.includes(c.id)), -1) });
+  const tgt = G.players.map((q, i) => i).filter(i => i !== pi && !G.players[i].out).sort((x, y) => G.players[x].hand.length - G.players[y].hand.length)[0];
+  act(pi, { type: 'play', ids, target: tgt, color: bestColor(p.hand.filter(c => !ids.includes(c.id)), -1) });
 }
 
 /* ============================== RÉSEAU ============================== */
@@ -796,6 +890,7 @@ function send(a) {
 function cardHTML(c, extra = '', attrs = '') {
   const g = GLYPH[c.v] || c.v;
   const corner = c.v === 'wild' ? '★' : g;
+  if (g.length >= 3 || /\p{Extended_Pictographic}/u.test(g)) extra += ' long';
   return `<button class="card c-${c.c} ${extra}" ${attrs} aria-label="${esc(cardLabel(c))}"><span class="k a">${corner}</span><span class="face">${g}</span><span class="k b">${corner}</span></button>`;
 }
 const backHTML = (extra = '', attrs = '') => `<button class="card back ${extra}" ${attrs} aria-label="Pioche"><span class="face">DER<br>NIÈRE</span></button>`;
@@ -826,7 +921,7 @@ function rulesHTML() {
   <p>Chaque joueur reçoit 7 cartes. À ton tour, pose une carte de la <b>même couleur</b> ou du <b>même symbole</b> que la carte du dessus. Sinon, pioche une carte : si elle est jouable tu peux la poser, sinon ton tour passe.</p>
   <p><b>⊘</b> le suivant passe son tour · <b>⇄</b> changement de sens · <b>+2</b> le suivant pioche 2 et passe · <b>★ Joker</b> tu choisis la couleur · <b>+4</b> Joker, le suivant pioche 4 et passe.</p>
   <p>Quand il ne te reste qu'une carte, appuie sur <b>« Dernière ! »</b> (dès que tu en as 2 en main, avant de jouer). Si tu oublies, les autres peuvent crier <b>« Contre ! »</b> avant que le joueur suivant ne joue : tu pioches 2 cartes.</p>
-  <p><b>Options</b> (choisies par l'hôte dans le salon) : <b>✂️ Coupe</b> — si tu as exactement la même carte que celle qui vient d'être posée, pose-la tout de suite, même hors de ton tour ; le jeu repart après toi. <b>🖕 Animations trash</b> — un +2 / +4 déclenche une animation bien violente sur la victime. <b>🃏 Multi-cartes</b> — pose d'un coup toutes tes cartes de même symbole (plusieurs +2 s'additionnent, plusieurs ⊘ sautent plusieurs joueurs). <b>Cumul des +2</b> — face à un +2 / +4, renvoie un +2 / +4 et le total passe au suivant ; celui qui ne peut pas pioche tout.</p>
+  <p><b>Options</b> (choisies par l'hôte dans le salon) : <b>✂️ Coupe</b> — si tu as exactement la même carte que celle qui vient d'être posée, pose-la tout de suite, même hors de ton tour ; le jeu repart après toi. <b>💀 Mode Carnage</b> — cartes +6, +10, 🎯 Roulette, 🌪 Tornade, 🔥 Purge ; 7 = échange de main, 0 = les mains tournent ; les + se cumulent toujours ; éliminé à 25 cartes. <b>🖕 Animations trash</b> — un +2 / +4 déclenche une animation bien violente sur la victime. <b>🃏 Multi-cartes</b> — pose d'un coup toutes tes cartes de même symbole (plusieurs +2 s'additionnent, plusieurs ⊘ sautent plusieurs joueurs). <b>Cumul des +2</b> — face à un +2 / +4, renvoie un +2 / +4 et le total passe au suivant ; celui qui ne peut pas pioche tout.</p>
   <p>Le premier à vider sa main gagne la manche et marque les points des cartes restantes des autres (chiffres = valeur, actions = 20, jokers = 50).</p></details>`;
 }
 
@@ -859,6 +954,7 @@ function renderHome() {
 
 const OPTS = [
   ['cut', '✂️ Coupe', 'Si quelqu\'un pose une carte et que tu as exactement la même (même couleur, même symbole), tu peux la poser tout de suite, même si ce n\'est pas ton tour. Le jeu repart après toi.'],
+  ['carnage', '💀 Mode Carnage', 'Le mode sans pitié. Nouvelles cartes : +6 et +10, 🎯 Roulette (le suivant pioche jusqu\'à tomber sur la couleur choisie), 🌪 Tornade (tout le monde passe, tu rejoues), 🔥 Purge (tu te débarrasses de toutes tes cartes de cette couleur). Le 7 échange ta main avec le joueur de ton choix, le 0 fait tourner toutes les mains. Les cartes + se cumulent toujours entre elles. À 25 cartes en main : éliminé !'],
   ['trash', '🖕 Animations trash', 'Quand un +2 ou un +4 tombe : doigt d\'honneur qui fonce sur la victime, explosion, écran qui tremble, flash rouge et petite phrase bien sentie. Le téléphone de la victime vibre.'],
   ['multi', '🃏 Multi-cartes', 'À ton tour, pose d\'un coup toutes tes cartes de même symbole (ex. trois 4) : touche la première, ajoute les autres, puis « Poser ». Plusieurs +2 s\'additionnent, plusieurs ⊘ font sauter plusieurs joueurs, deux ⇄ s\'annulent.'],
   ['stack', 'Cumul des +2', 'Un +2 (ou +4) ne fait plus piocher tout de suite : le suivant peut renvoyer un +2 / +4 et le total passe au joueur d\'après. Celui qui ne peut pas pioche tout. Avec la Coupe, on peut aussi couper un +2 avec le même +2.']
@@ -989,7 +1085,7 @@ function renderTable() {
   const s = state, me = s.players[s.me], myTurn = s.phase === 'play' && s.cur === s.me;
   const COLORV = { r: 'var(--r)', j: 'var(--j)', v: 'var(--v)', b: 'var(--b)' };
   const opts = s.opts || {}, pend = s.pending || 0;
-  const playable = c => !!s.top && rulePlay(c, s.top, s.color, pend);
+  const playable = c => !!s.top && rulePlay(c, s.top, s.color, pend, opts.carnage);
   const cuttable = c => s.phase === 'play' && ruleCut(c, s.top, pend, opts);
   sel = sel.filter(id => myTurn && s.drawn === null && s.hand.some(c => c.id === id));
   const selCards = sel.map(id => s.hand.find(c => c.id === id));
@@ -999,15 +1095,16 @@ function renderTable() {
   const canCall = s.phase === 'play' && !me.called && mayCall(s.hand, s.opts || {}, s.cur === s.me);
 
   $app.innerHTML = `<div class="table">
-    <div class="top"><span>Partie <b>${esc(s.code)}</b> · manche ${s.round}${opts.cut ? ' · <span class="tag">✂️ Coupe</span>' : ''}${opts.stack ? ' · <span class="tag">Cumul +2</span>' : ''}${opts.multi ? ' · <span class="tag">🃏 Multi</span>' : ''}${opts.trash ? ' · <span class="tag">🖕 Trash</span>' : ''}</span><span class="grow"></span>
+    <div class="top"><span>Partie <b>${esc(s.code)}</b> · manche ${s.round}${opts.cut ? ' · <span class="tag">✂️ Coupe</span>' : ''}${opts.stack ? ' · <span class="tag">Cumul +2</span>' : ''}${opts.multi ? ' · <span class="tag">🃏 Multi</span>' : ''}${opts.trash ? ' · <span class="tag">🖕 Trash</span>' : ''}${opts.carnage ? ' · <span class="tag carn">💀 Carnage</span>' : ''}</span><span class="grow"></span>
       <button class="ghost" id="inv" style="padding:.35em .8em;font-size:.8rem">Inviter</button></div>
     <div class="opps">${others.map(i => {
       const p = s.players[i];
-      return `<div data-p="${i}" class="opp ${s.cur === i && s.phase === 'play' ? 'turn' : ''} ${p.on ? '' : 'off'}">
+      return `<div data-p="${i}" class="opp ${s.cur === i && s.phase === 'play' ? 'turn' : ''} ${p.on ? '' : 'off'} ${p.out ? 'dead' : ''}">
         <div class="nm">${esc(p.name)}${p.bot ? ' 🤖' : ''}</div>
         <div class="cnt"><span class="mini"></span>× ${p.count}</div>
         ${p.called && p.count <= 2 ? '<span class="badge">Dernière !</span>' : ''}
         ${!p.on ? '<span class="badge red">déconnecté</span>' : ''}
+        ${p.out ? '<span class="badge red">💀 éliminé</span>' : opts.carnage && p.count >= 15 ? `<span class="badge red">⚠️ ${p.count}/${ELIM}</span>` : ''}
         ${p.unsafe && p.count === 1 && s.phase === 'play' ? `<div><button data-catch="${i}">Contre !</button></div>` : ''}
       </div>`;
     }).join('')}</div>
@@ -1019,7 +1116,7 @@ function renderTable() {
         <div class="dir" title="Sens du jeu">${s.dir === 1 ? '↻' : '↺'}</div>
       </div>
     </div>
-    <div class="turnmsg">${s.phase === 'play' ? (myTurn ? (sel.length ? `Ajoute d'autres « ${esc(GLYPH[selCards[0].v] || selCards[0].v)} » ou pose !` : pend ? `Pose un +2 / +4 ou pioche ${pend} cartes !` : s.drawn !== null ? 'Tu peux jouer la carte piochée ou passer' : 'À toi de jouer !') : `Au tour de ${esc(curName)}…` + (s.hand.some(cuttable) ? ' <span class="cuthint">✂️ Tu peux couper !</span>' : '')) : ''}</div>
+    <div class="turnmsg">${s.phase === 'play' && me.out ? '💀 Tu es éliminé… regarde les survivants s\'entretuer.' : s.phase === 'play' ? (myTurn ? (sel.length ? `Ajoute d'autres « ${esc(GLYPH[selCards[0].v] || selCards[0].v)} » ou pose !` : pend ? `Pose une carte + ou pioche ${pend} cartes !` : s.drawn !== null ? 'Tu peux jouer la carte piochée ou passer' : 'À toi de jouer !') : `Au tour de ${esc(curName)}…` + (s.hand.some(cuttable) ? ' <span class="cuthint">✂️ Tu peux couper !</span>' : '')) : ''}</div>
     <div class="log">${s.log.map(l => `<div>${esc(l)}</div>`).join('')}</div>
     <div class="bar">
       <button class="call" id="call" ${canCall ? '' : 'disabled'}>Dernière !</button>
@@ -1028,7 +1125,7 @@ function renderTable() {
       ${sel.length ? `<button class="primary" id="playsel">Poser ${sel.length} carte${sel.length > 1 ? 's' : ''}</button><button class="ghost" id="unsel">Annuler</button>` : ''}
     </div>
     ${emoOpen ? emoPaletteHTML() : ''}
-    <div class="me ${myTurn ? 'turn' : ''}">${esc(me.name)} · ${s.hand.length} carte${s.hand.length > 1 ? 's' : ''}${me.called && s.hand.length <= 2 ? ' · « Dernière ! » annoncée' : ''}${me.unsafe ? ' · ⚠️ tu as oublié de crier !' : ''}</div>
+    <div class="me ${myTurn ? 'turn' : ''}">${esc(me.name)} · ${s.hand.length} carte${s.hand.length > 1 ? 's' : ''}${me.called && s.hand.length <= 2 ? ' · « Dernière ! » annoncée' : ''}${me.unsafe ? ' · ⚠️ tu as oublié de crier !' : ''}${opts.carnage && !me.out ? ` · <span class="${s.hand.length >= 15 ? 'danger' : ''}">${s.hand.length}/${ELIM} avant élimination</span>` : ''}</div>
     <div class="hand ${s.hand.length > 10 ? 'many' : ''}">${s.hand.map(c => {
       const si = sel.indexOf(c.id);
       const ok = myTurn && (sel.length ? (si >= 0 || c.v === selCards[0].v) : playable(c) && (s.drawn === null || s.drawn === c.id));
@@ -1037,6 +1134,9 @@ function renderTable() {
     }).join('')}</div>
   </div>
   ${s.phase === 'over' ? overHTML() : ''}
+  ${pendingSwap !== null ? `<div class="modal"><div class="in"><h2 style="margin:0">🔄 Échanger ta main avec…</h2><div class="plist">
+      ${s.players.map((p, i) => i === s.me || p.out ? '' : `<button class="ghost" data-swap="${i}" style="text-align:left">${esc(p.name)} — ${p.count} carte${p.count > 1 ? 's' : ''}</button>`).join('')}</div>
+      <button class="ghost" id="cancelswap">Annuler</button></div></div>` : ''}
   ${pendingWild !== null ? `<div class="modal"><div class="in"><h2 style="margin:0">Quelle couleur ?</h2><div class="colors">
       ${COLORS.map(c => `<button data-col="${c}" style="background:${COLORV[c]}">${COLOR_NAME[c]}</button>`).join('')}</div>
       <button class="ghost" id="cancelwild">Annuler</button></div></div>` : ''}`;
@@ -1073,8 +1173,11 @@ function renderTable() {
     if (!playable(cs[0])) return toast('La première carte posée doit être jouable');
     sel = [];
     if (cs[cs.length - 1].c === 'w') { pendingWild = ids; render(); return; }
+    if (opts.carnage && cs[0].v === '7' && cs.length < s.hand.length) { pendingSwap = ids; render(); return; }
     send({ type: 'play', ids }); render();
   }
+  $app.querySelectorAll('[data-swap]').forEach(b => b.onclick = () => { const ids = pendingSwap; pendingSwap = null; send({ type: 'play', ids, target: +b.dataset.swap }); render(); });
+  const csw = document.getElementById('cancelswap'); if (csw) csw.onclick = () => { pendingSwap = null; render(); };
   const ps = document.getElementById('playsel'); if (ps) ps.onclick = () => playIds(sel.slice());
   const us = document.getElementById('unsel'); if (us) us.onclick = () => { sel = []; render(); };
   $app.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { const ids = pendingWild; pendingWild = null; send({ type: 'play', ids, color: b.dataset.col }); render(); });
@@ -1116,6 +1219,7 @@ function renderSim() {
       <button class="ghost sbtn tog" id="o-stack"></button>
       <button class="ghost sbtn tog" id="o-multi"></button>
       <button class="ghost sbtn tog" id="o-trash"></button>
+      <button class="ghost sbtn tog" id="o-carnage"></button>
       <button class="ghost sbtn" id="restart">↺ Nouvelle</button>
       <button class="ghost sbtn" id="quit">✕</button>
     </div><div id="simbody"></div></div>`;
@@ -1123,7 +1227,7 @@ function renderSim() {
     document.getElementById('speed').onchange = e => { simSpeed = +e.target.value; scheduleAuto(); };
     document.getElementById('count').onchange = e => { simCount = +e.target.value; startSim(); };
     document.getElementById('restart').onclick = startSim;
-    for (const k of ['cut', 'stack', 'multi', 'trash']) document.getElementById('o-' + k).onclick = () => { G.opts = { ...G.opts, [k]: !G.opts[k] }; if (k === 'stack' && !G.opts.stack && G.pending) { const v = G.players[G.cur]; drawCards(v, G.pending); G.pending = 0; G.cur = nextIdx(G.cur); } broadcast(); };
+    for (const k of ['cut', 'stack', 'multi', 'trash', 'carnage']) document.getElementById('o-' + k).onclick = () => { G.opts = { ...G.opts, [k]: !G.opts[k] }; if (k === 'carnage') return startSim(); if (k === 'stack' && !G.opts.stack && G.pending) { const v = G.players[G.cur]; drawCards(v, G.pending); G.pending = 0; G.cur = nextIdx(G.cur); } broadcast(); };
     document.getElementById('quit').onclick = () => { sim = false; clearTimeout(autoTimer); clearTimeout(catchTimer); state = null; screen = 'home'; render(); };
   }
   document.getElementById('simtitle').textContent = `Simulation · manche ${G.round}`;
@@ -1134,6 +1238,8 @@ function renderSim() {
   document.getElementById('o-multi').classList.toggle('on', !!G.opts.multi);
   document.getElementById('o-trash').textContent = (G.opts.trash ? '☑' : '☐') + ' Trash 🖕';
   document.getElementById('o-trash').classList.toggle('on', !!G.opts.trash);
+  document.getElementById('o-carnage').textContent = (G.opts.carnage ? '☑' : '☐') + ' Carnage 💀';
+  document.getElementById('o-carnage').classList.toggle('on', !!G.opts.carnage);
   document.getElementById('o-cut').classList.toggle('on', G.opts.cut); document.getElementById('o-stack').classList.toggle('on', G.opts.stack);
   document.getElementById('simbody').innerHTML = `
     <div class="mid" style="flex:none;padding:14px 10px 26px">
@@ -1147,10 +1253,11 @@ function renderSim() {
     <div class="turnmsg">${G.phase === 'play' ? `Au tour de ${esc(cur.name)}${G.pending ? ` — doit poser un +2/+4 ou piocher ${G.pending}` : ''}${simPaused ? ' (pause)' : '…'}` : ''}</div>
     <div class="log">${G.log.map(l => `<div>${esc(l)}</div>`).join('')}</div>
     <div class="simgrid">${G.players.map((p, i) => `
-      <div data-p="${i}" class="simp ${G.phase === 'play' && i === G.cur ? 'turn' : ''}">
+      <div data-p="${i}" class="simp ${G.phase === 'play' && i === G.cur ? 'turn' : ''} ${p.out ? 'dead' : ''}">
         <div class="simh"><b>${esc(p.name)}</b> <span class="tag">${p.hand.length} carte${p.hand.length > 1 ? 's' : ''}</span>
           ${p.called && p.hand.length <= 2 ? '<span class="badge">Dernière !</span>' : ''}
           ${p.unsafe ? '<span class="badge red">a oublié de crier !</span>' : ''}
+          ${p.out ? '<span class="badge red">💀 éliminé</span>' : G.opts.carnage && p.hand.length >= 15 ? `<span class="badge red">⚠️ ${p.hand.length}/${ELIM}</span>` : ''}
           <span class="grow"></span><span class="tag">${p.score} pts</span></div>
         <div class="simhand">${p.hand.slice().sort(sortCards).map(c => cardHTML(c, G.phase === 'play' && i === G.cur && G.drawn === c.id ? 'drawn' : '', 'tabindex="-1"')).join('')}</div>
       </div>`).join('')}</div>

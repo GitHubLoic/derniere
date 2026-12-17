@@ -24,6 +24,10 @@ Jeu de cartes de défausse multijoueur en ligne, à jouer entre amis en se parta
 
 - **✂️ Coupe** : si quelqu'un pose une carte et que tu as exactement la même (même couleur, même symbole),
   tu peux la poser tout de suite, même hors de ton tour. Le jeu repart après toi.
+- **💀 Mode Carnage** : le mode sans pitié. Cartes +6 et +10, 🎯 Roulette (le suivant pioche jusqu'à tomber
+  sur la couleur choisie), 🌪 Tornade (tout le monde passe, tu rejoues), 🔥 Purge (défausse toutes tes cartes
+  de cette couleur). Le 7 échange ta main avec qui tu veux, le 0 fait tourner toutes les mains.
+  Les cartes + se cumulent toujours. À 25 cartes en main : éliminé.
 - **🖕 Animations trash** : un +2 / +4 déclenche une animation bien violente (doigt d'honneur, explosion,
   écran qui tremble, phrase de chambrage). Le téléphone de la victime vibre.
 - **🃏 Multi-cartes** : à ton tour, pose d'un coup toutes tes cartes de même symbole (ex. trois 4) :
